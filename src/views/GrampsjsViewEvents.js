@@ -65,6 +65,7 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
         rule: 'HasData',
         index: 1,
         numArgs: 4,
+        endpoint: 'events',
       }),
       typeFilter(_, {label: 'Event Type', typeName: 'event_types'}),
       textFilter(_, {

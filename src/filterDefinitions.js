@@ -6,9 +6,12 @@ one collapsible part of the panel, with a `label` for its header, an
 optional `pillLabel` for its pills, and an `editor` for its rules:
 
 - 'years', 'text', 'type': one rule `rule` with parameters, where `index`
-  and `numArgs` place the value among them
+  and `numArgs` place the value among them; a 'years' section with an
+  `endpoint`, e.g. 'people', shows how many objects match its input
 - 'mime', 'objectType': one rule `rule` with parameters
 - 'tags': one `HasTag` rule per selected tag
+- 'object': one rule `rule` with the values `[objectType, handle, label]`
+  of an object of one of the `objectTypes`, chosen in the object picker
 - 'checkboxes': fixed rules, one per checked `entries` item,
   each an object `{label, rule}`; their pills show the entry label alone,
   or after the section's `pillLabel` if it has one
@@ -28,7 +31,10 @@ The active filters are pills, each an object `{sectionId, rule}`.
 
 import {filterMime} from './util.js'
 
-export function yearsFilter(_, {label, rule, index = 0, numArgs = 3}) {
+export function yearsFilter(
+  _,
+  {label, rule, index = 0, numArgs = 3, endpoint = ''}
+) {
   return {
     id: `${rule}:${index}`,
     label: _(label),
@@ -36,6 +42,7 @@ export function yearsFilter(_, {label, rule, index = 0, numArgs = 3}) {
     rule,
     index,
     numArgs,
+    endpoint,
   }
 }
 
@@ -152,9 +159,52 @@ export function indexedRule(section, value) {
   return {name: section.rule, values}
 }
 
-// The rule for a span of years, in the English date syntax of the server
+// The ways to filter by year: before or after a year, between two years
+// and in one year
+export const YEAR_MODES = ['before', 'after', 'between', 'exact']
+
+// Gramps reads "before 1850" as the 50 years up to 1850, so open spans of
+// years are spans from or to these years
+const YEAR_MIN = 1
+const YEAR_MAX = 9999
+
+// The date of a years rule, in the English date syntax of the server.
+// Before and after leave out the year itself.
+export function yearsValue(mode, year, yearUntil = '') {
+  switch (mode) {
+    case 'before':
+      return `between ${YEAR_MIN} and ${Number(year) - 1}`
+    case 'after':
+      return `between ${Number(year) + 1} and ${YEAR_MAX}`
+    case 'exact':
+      return `${year}`
+    default:
+      return `between ${year} and ${yearUntil}`
+  }
+}
+
+// The rule for a span of years
 export function yearsRule(section, yearFrom, yearUntil) {
-  return indexedRule(section, `between ${yearFrom} and ${yearUntil}`)
+  return indexedRule(section, yearsValue('between', yearFrom, yearUntil))
+}
+
+// The rule for a year in a mode of YEAR_MODES, or null while the input
+// doesn't make one
+export function yearsModeRule(section, mode, year, yearUntil = '') {
+  const isYear = value => /^\d+$/.test(`${value}`.trim())
+  if (!isYear(year)) {
+    return null
+  }
+  if (mode === 'between') {
+    if (!isYear(yearUntil) || Number(yearUntil) < Number(year)) {
+      return null
+    }
+    return yearsRule(section, year, yearUntil)
+  }
+  if (mode === 'before' && Number(year) <= YEAR_MIN) {
+    return null
+  }
+  return indexedRule(section, yearsValue(mode, year))
 }
 
 // The first and last year of a span in a years rule, or empty strings
@@ -163,13 +213,42 @@ export function parseYears(rule, index) {
   return match ? [match[1], match[2]] : ['', '']
 }
 
+// The mode and years of a years rule as {mode, year, yearUntil}, where
+// `year` is the year the user entered, also for before and after. A rule
+// without years gives the mode between without years.
+export function parseYearsRule(rule, index) {
+  const value = rule?.values?.[index] ?? ''
+  const [yearFrom, yearUntil] = parseYears(rule, index)
+  if (yearFrom) {
+    if (Number(yearFrom) === YEAR_MIN) {
+      return {mode: 'before', year: `${Number(yearUntil) + 1}`, yearUntil: ''}
+    }
+    if (Number(yearUntil) === YEAR_MAX) {
+      return {mode: 'after', year: `${Number(yearFrom) - 1}`, yearUntil: ''}
+    }
+    return {mode: 'between', year: yearFrom, yearUntil}
+  }
+  const single = value.match(/(\d+)/)
+  if (!single) {
+    return {mode: 'between', year: '', yearUntil: ''}
+  }
+  // Gramps' own before and after, e.g. from the condition builder
+  const modifier = value.match(/^\s*(before|after)\b/i)?.[1]?.toLowerCase()
+  return {mode: modifier ?? 'exact', year: single[1], yearUntil: ''}
+}
+
 // The value of a rule as shown to the user, without the section label
 export function ruleSummary(_, section, rule) {
   const values = rule.values ?? []
   switch (section.editor) {
     case 'years': {
-      const [yearFrom, yearUntil] = parseYears(rule, section.index)
-      return yearFrom === yearUntil ? yearFrom : `${yearFrom}-${yearUntil}`
+      const {mode, year, yearUntil} = parseYearsRule(rule, section.index)
+      if (mode === 'before' || mode === 'after') {
+        return `${_(mode)} ${year}`
+      }
+      return mode === 'exact' || year === yearUntil
+        ? year
+        : `${year}-${yearUntil}`
     }
     case 'text':
       return values[section.index]

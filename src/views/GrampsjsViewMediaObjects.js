@@ -266,6 +266,7 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
         rule: 'HasMedia',
         index: 3,
         numArgs: 4,
+        endpoint: 'media',
       }),
       mimeFilter(_),
       associationsFilter(_, filterCounts.media),

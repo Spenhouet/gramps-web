@@ -5,6 +5,7 @@ import {
   indexedRule,
   mimeFilter,
   parseYears,
+  parseYearsRule,
   pillLabel,
   privacyFilter,
   propertiesFilter,
@@ -15,7 +16,9 @@ import {
   textFilter,
   typeFilter,
   yearsFilter,
+  yearsModeRule,
   yearsRule,
+  yearsValue,
 } from '../../src/filterDefinitions.js'
 
 const _ = s => s
@@ -100,6 +103,85 @@ describe('rules', () => {
     const rule = {name: 'HasBirth', values: ['zwischen 1800 und 1850', '', '']}
     expect(parseYears(rule, 0)).toEqual(['1800', '1850'])
     expect(parseYears(undefined, 0)).toEqual(['', ''])
+  })
+})
+
+describe('year modes', () => {
+  const birth = yearsFilter(_, {
+    label: 'Birth year',
+    rule: 'HasBirth',
+    endpoint: 'people',
+  })
+  const value = rule => rule.values[0]
+
+  it('keeps the endpoint for the count', () => {
+    expect(birth.endpoint).toBe('people')
+  })
+
+  it('writes open spans in place of Gramps before and after', () => {
+    expect(yearsValue('before', '1850')).toBe('between 1 and 1849')
+    expect(yearsValue('after', '1850')).toBe('between 1851 and 9999')
+    expect(yearsValue('exact', '1850')).toBe('1850')
+    expect(yearsValue('between', '1800', '1850')).toBe('between 1800 and 1850')
+  })
+
+  it('makes a rule for each mode', () => {
+    expect(value(yearsModeRule(birth, 'before', '1850'))).toBe(
+      'between 1 and 1849'
+    )
+    expect(yearsModeRule(birth, 'exact', '1850')).toEqual({
+      name: 'HasBirth',
+      values: ['1850', '', ''],
+    })
+    expect(value(yearsModeRule(birth, 'between', '1800', '1850'))).toBe(
+      'between 1800 and 1850'
+    )
+  })
+
+  it('makes no rule for incomplete input', () => {
+    expect(yearsModeRule(birth, 'exact', '')).toBeNull()
+    expect(yearsModeRule(birth, 'after', '18x')).toBeNull()
+    expect(yearsModeRule(birth, 'between', '1850', '')).toBeNull()
+    expect(yearsModeRule(birth, 'between', '1850', '1800')).toBeNull()
+    expect(yearsModeRule(birth, 'before', '1')).toBeNull()
+  })
+
+  it('reads the mode and entered year back', () => {
+    for (const [mode, year, yearUntil] of [
+      ['before', '1850', ''],
+      ['after', '1850', ''],
+      ['exact', '1850', ''],
+      ['between', '1800', '1850'],
+    ]) {
+      const rule = yearsModeRule(birth, mode, year, yearUntil)
+      expect(parseYearsRule(rule, 0)).toEqual({mode, year, yearUntil})
+    }
+  })
+
+  it('reads Gramps before and after', () => {
+    const rule = {name: 'HasBirth', values: ['before 1850', '', '']}
+    expect(parseYearsRule(rule, 0)).toEqual({
+      mode: 'before',
+      year: '1850',
+      yearUntil: '',
+    })
+  })
+
+  it('starts with a span without years', () => {
+    expect(parseYearsRule(undefined, 0)).toEqual({
+      mode: 'between',
+      year: '',
+      yearUntil: '',
+    })
+  })
+
+  it('labels each mode', () => {
+    const label = (mode, ...years) =>
+      pillLabel(_, birth, yearsModeRule(birth, mode, ...years))
+    expect(label('before', '1850')).toBe('Birth year: before 1850')
+    expect(label('after', '1850')).toBe('Birth year: after 1850')
+    expect(label('exact', '1850')).toBe('Birth year: 1850')
+    expect(label('between', '1800', '1850')).toBe('Birth year: 1800-1850')
   })
 })
 

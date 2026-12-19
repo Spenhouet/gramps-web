@@ -83,8 +83,16 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
     const _ = s => this._(s)
     return [
       textFilter(_, {label: 'Name', rule: 'SearchName'}),
-      yearsFilter(_, {label: 'Birth year', rule: 'HasBirth'}),
-      yearsFilter(_, {label: 'Death year', rule: 'HasDeath'}),
+      yearsFilter(_, {
+        label: 'Birth year',
+        rule: 'HasBirth',
+        endpoint: 'people',
+      }),
+      yearsFilter(_, {
+        label: 'Death year',
+        rule: 'HasDeath',
+        endpoint: 'people',
+      }),
       propertiesFilter(_, personFilter),
       associationsFilter(_, filterCounts.people),
       tagFilter(_),
