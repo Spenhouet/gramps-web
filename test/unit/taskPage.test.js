@@ -35,6 +35,7 @@ if (!HTMLElement.prototype.animate) {
 }
 
 const {GrampsjsViewTask} = await import('../../src/views/GrampsjsViewTask.js')
+const {clearTaskUsersCache} = await import('../../src/taskAssignee.js')
 
 const mounted = []
 
@@ -84,45 +85,61 @@ afterEach(() => {
 
 const $ = (el, selector) => el.shadowRoot.querySelector(selector)
 const headings = el =>
-  [...el.shadowRoot.querySelectorAll('h3')].map(h => h.textContent)
+  [...el.shadowRoot.querySelectorAll('h3')].map(h => h.textContent.trim())
+const rowText = (el, label) =>
+  [...el.shadowRoot.querySelectorAll('.prop-row')]
+    .map(row => row.textContent.replace(/\s+/g, ' ').trim())
+    .find(text => text.startsWith(label))
 
 describe('task page for viewers', () => {
-  it('shows status and priority as text', async () => {
-    const el = await mount(source({status: 'Blocked', priority: '1'}), {
-      canEdit: false,
-    })
-    expect($(el, 'md-outlined-select')).toBeNull()
-    const text = $(el, '.properties').textContent.replace(/\s+/g, ' ')
-    expect(text).toContain('Status Blocked')
-    expect(text).toContain('Priority High')
+  it('shows the properties as plain values', async () => {
+    const data = source({status: 'Blocked', priority: '1'})
+    data.attribute_list.push({type: 'Assignee', value: 'alice'})
+    const el = await mount(data, {canEdit: false})
+    expect($(el, 'button.prop-row')).toBeNull()
+    expect($(el, 'md-menu#menu-status')).toBeNull()
+    expect(rowText(el, 'Status')).toBe('Status Blocked')
+    expect(rowText(el, 'Priority')).toBe('Priority High')
+    expect(rowText(el, 'Assignee')).toBe('Assignee A alice')
+    expect(rowText(el, 'ID')).toBe('ID S0001')
   })
 
-  it('hides empty sections and the page actions', async () => {
+  it('hides empty sections and the editing controls', async () => {
     const el = await mount(source(), {canEdit: false})
     expect(headings(el)).toEqual([])
-    expect($(el, '.page-actions')).toBeNull()
-    expect($(el, '.edit')).toBeNull()
+    expect($(el, '#btn-done')).toBeNull()
+    expect($(el, '#btn-add-tag')).toBeNull()
+    expect($(el, 'grampsjs-editable-title').editable).toBe(false)
   })
 
-  it('shows the description when there is one', async () => {
-    const note = {handle: 'n1', text: {string: 'Look in 1900'}}
+  it('shows the description with its checklist progress', async () => {
+    const note = {
+      handle: 'n1',
+      gramps_id: 'N1',
+      text: {string: 'Look\n[x] 1900\n[ ] 1910'},
+    }
     const el = await mount(source({notes: [note]}), {canEdit: false})
+    el.noteHtml = '<p>Look<br>[x] 1900<br>[ ] 1910</p>'
+    await el.updateComplete
     expect(headings(el)).toEqual(['Description'])
-    expect($(el, 'grampsjs-connected-note').getAttribute('handle')).toBe('n1')
+    expect($(el, '.progress').textContent).toContain('1 of 2')
+    const content = $(el, 'grampsjs-note-content')
+    expect(content.checklistDisabled).toBe(true)
   })
 })
 
 describe('task page for editors', () => {
-  it('shows the empty sections with their edit buttons', async () => {
+  it('shows the empty sections with the controls that fill them', async () => {
     const el = await mount(source())
-    expect(headings(el)).toEqual(['Description', 'Attachments', 'Tags'])
-    expect($(el, '#btn-edit-note')).not.toBeNull()
-    expect($(el, '#btn-edit-gallery')).not.toBeNull()
+    expect(headings(el)).toEqual(['Description', 'Attachments'])
+    expect($(el, '#btn-add-note')).not.toBeNull()
+    expect($(el, '.dropzone')).not.toBeNull()
+    expect($(el, '#btn-add-tag')).not.toBeNull()
   })
 
   it('starts a missing description from empty text', async () => {
     const el = await mount(source())
-    $(el, '#btn-edit-note').click()
+    $(el, '#btn-add-note').click()
     await el.updateComplete
     expect($(el, '#task-note-editor').initialData).toEqual({
       _class: 'StyledText',
@@ -131,11 +148,11 @@ describe('task page for editors', () => {
     })
   })
 
-  it('offers an unknown status in the status select', async () => {
+  it('offers an unknown status in the status menu', async () => {
     const el = await mount(source({status: 'Waiting'}))
     const values = [
-      ...el.shadowRoot.querySelectorAll('#select-status md-select-option'),
-    ].map(option => option.getAttribute('value'))
+      ...el.shadowRoot.querySelectorAll('#menu-status md-menu-item'),
+    ].map(item => item.dataset.value)
     expect(values).toEqual([
       'Open',
       'In Progress',
@@ -172,14 +189,38 @@ describe('task page for editors', () => {
     })
   })
 
-  it('links to the source', async () => {
+  it('removes the assignee for Unassigned', async () => {
+    const data = source()
+    data.attribute_list.push({type: 'Assignee', value: 'alice'})
+    const el = await mount(data)
+    el._setAssignee('')
+    expect(el.events[0].detail).toEqual({action: 'delAttr', index: 2})
+  })
+
+  it('marks the task done and reopens it', async () => {
     const el = await mount(source())
-    expect($(el, '#btn-source').getAttribute('href')).toBe('/source/S0001')
+    $(el, '#btn-done').click()
+    expect(el.events[0].detail.data).toEqual({type: 'Status', value: 'Done'})
+    const done = await mount(source({status: 'Done'}))
+    expect($(done, '#btn-done').textContent).toContain('Reopen')
+  })
+
+  it('opens the task as a source and toggles its privacy', async () => {
+    const el = await mount(source())
+    const navs = []
+    el.addEventListener('nav', e => navs.push(e.detail.path))
+    await el._handleMoreAction('source')
+    await el._handleMoreAction('private')
+    expect(navs).toEqual(['source/S0001'])
+    expect(el.events[0].detail).toEqual({
+      action: 'updateProp',
+      data: {private: true},
+    })
   })
 
   it('deletes only after confirming', async () => {
     const el = await mount(source())
-    $(el, '#btn-delete').click()
+    await el._handleMoreAction('delete')
     await el.updateComplete
     const buttons = [
       ...el.shadowRoot.querySelectorAll('md-dialog md-text-button'),
@@ -191,15 +232,66 @@ describe('task page for editors', () => {
     expect($(el, 'md-dialog')).toBeNull()
   })
 
-  it('ends editing the attachments with Done', async () => {
+  it('saves a toggled checklist item with only its mark changed', async () => {
+    const note = {
+      handle: 'n1',
+      gramps_id: 'N1',
+      text: {
+        string: 'Do\n[ ] one\n[ ] two',
+        tags: [{name: 'bold', ranges: [[0, 2]]}],
+      },
+    }
+    const el = await mount(source({notes: [note]}))
+    el.saveNote = vi.fn(async () => true)
+    await el._handleChecklistToggle({
+      stopPropagation() {},
+      detail: {index: 1, checked: true, total: 2},
+    })
+    expect(el.saveNote).toHaveBeenCalledWith({
+      ...note,
+      text: {...note.text, string: 'Do\n[ ] one\n[x] two'},
+    })
+    expect($(el, '.progress').textContent).toContain('1 of 2')
+  })
+
+  it('does not save a toggle when the boxes do not match the text', async () => {
+    const note = {handle: 'n1', text: {string: '[ ] one'}}
+    const el = await mount(source({notes: [note]}))
+    el.saveNote = vi.fn(async () => true)
+    await el._handleChecklistToggle({
+      stopPropagation() {},
+      detail: {index: 0, checked: true, total: 2},
+    })
+    expect(el.saveNote).not.toHaveBeenCalled()
+  })
+
+  it('shows the linked objects and the history', async () => {
     const el = await mount(source())
+    el.links = [{objectType: 'family', grampsId: 'F0042', label: 'Tom & Eva'}]
+    el.history = [
+      {
+        id: 1,
+        timestamp: 100,
+        created: true,
+        user: {name: 'jane', full_name: 'Jane'},
+        text: 'created the task',
+      },
+    ]
+    await el.updateComplete
+    expect($(el, 'a.link-chip').getAttribute('href')).toBe('/family/F0042')
+    expect($(el, '.history-entry').textContent).toContain('created the task')
+    expect(rowText(el, 'Created by')).toContain('Jane')
+    expect($(el, '.meta').textContent).toContain('Created by Jane')
+  })
+
+  it('ends editing the attachments with Done', async () => {
+    const el = await mount(source({media: [{ref: 'm1'}]}))
     $(el, '#btn-edit-gallery').click()
     await el.updateComplete
     expect($(el, 'grampsjs-gallery').hasAttribute('edit')).toBe(true)
-    expect($(el, '#btn-edit-gallery')).toBeNull()
-    $(el, '#btn-done-gallery').click()
+    $(el, '#btn-edit-gallery').click()
     await el.updateComplete
-    expect($(el, 'grampsjs-gallery')).toBeNull()
+    expect($(el, 'grampsjs-gallery').hasAttribute('edit')).toBe(false)
   })
 })
 
@@ -208,6 +300,35 @@ describe('GrampsjsViewTask', () => {
     const view = Object.create(GrampsjsViewTask.prototype)
     expect(view._pathAfterDelete).toBe('tasks')
     expect(view._objectPath('S0001')).toBe('task/S0001')
+  })
+
+  it('loads the users with the page, with at most one request', async () => {
+    clearTaskUsersCache()
+    const apiGet = vi.fn(async () => ({
+      data: [{name: 'jsmith', full_name: 'John Smith'}],
+    }))
+    const make = () => {
+      const view = document.createElement('grampsjs-view-task')
+      view.appState = {apiGet, permissions: {}}
+      view._loadExtras = vi.fn()
+      return view
+    }
+    const view = make()
+    view._handleObjectLoaded({handle: 'h1'})
+    view._handleObjectLoaded({handle: 'h1'})
+    await view._usersRequest
+    expect(view._users).toEqual([{name: 'jsmith', full_name: 'John Smith'}])
+    // the next task reuses the users
+    view._handleObjectLoaded({handle: 'h2'})
+    const other = make()
+    other._handleObjectLoaded({handle: 'h3'})
+    await other._usersRequest
+    expect(other._users).toHaveLength(1)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(apiGet).toHaveBeenCalledWith(
+      '/api/transactions/history/users/?all=1',
+      expect.anything()
+    )
   })
 
   it('has no edit mode', () => {

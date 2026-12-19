@@ -190,3 +190,36 @@ describe('grampsjs-editable-title', () => {
     expect(el.actions).toEqual([])
   })
 })
+
+describe('bare grampsjs-editable-title', () => {
+  it('has no buttons and edits from the focused text', async () => {
+    const el = await mount({value: 'Old', editable: true, bare: true})
+    expect(editButton(el)).toBeNull()
+    const text = el.shadowRoot.querySelector('.text')
+    expect(text.getAttribute('tabindex')).toBe('0')
+    expect(text.getAttribute('role')).toBe('button')
+    text.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter'}))
+    await el.updateComplete
+    await el.updateComplete
+    expect(input(el)).not.toBeNull()
+    expect(el.shadowRoot.querySelector('md-icon-button')).toBeNull()
+    input(el).value = 'New'
+    await key(el, 'Enter')
+    expect(el.actions).toEqual([{action: 'updateProp', data: {title: 'New'}}])
+  })
+
+  it('cancels with Escape', async () => {
+    const el = await mount({value: 'Old', editable: true, bare: true})
+    await edit(el, 'New')
+    await key(el, 'Escape')
+    expect(el.actions).toEqual([])
+    expect(input(el)).toBeNull()
+  })
+
+  it('is plain text for viewers', async () => {
+    const el = await mount({value: 'Old', bare: true})
+    expect(el.shadowRoot.querySelector('.text').hasAttribute('tabindex')).toBe(
+      false
+    )
+  })
+})

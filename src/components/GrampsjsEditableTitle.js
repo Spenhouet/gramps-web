@@ -5,9 +5,12 @@ whose font it takes on.
 When `editable`, clicking the text or the pencil button turns it into a field
 that saves on Enter or when it loses focus and cancels on Escape. Saving fires
 an `edit:action` that updates the property `prop` of the object.
+
+A `bare` title has no buttons: the text itself is focusable and starts
+editing on Enter or Space.
 */
 
-import {html, css, LitElement} from 'lit'
+import {html, css, LitElement, nothing} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 import {mdiCheck, mdiClose, mdiPencil} from '@mdi/js'
 
@@ -44,6 +47,11 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
           margin-left: -6px;
         }
 
+        .text.editable:focus-visible {
+          outline: 2px solid var(--mdc-theme-secondary);
+          outline-offset: 2px;
+        }
+
         .text.editable:hover {
           background-color: var(
             --grampsjs-editable-title-hover-background-color
@@ -77,6 +85,7 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
       placeholder: {type: String},
       editable: {type: Boolean},
       required: {type: Boolean},
+      bare: {type: Boolean},
       _editing: {type: Boolean},
       _invalid: {type: Boolean},
     }
@@ -89,6 +98,7 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
     this.placeholder = ''
     this.editable = false
     this.required = false
+    this.bare = false
     this._editing = false
     this._invalid = false
     // the value when editing started
@@ -109,13 +119,18 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
   // way to start editing by keyboard
   /* eslint-disable lit-a11y/click-events-have-key-events */
   _renderText() {
+    const focusable = this.bare && this.editable
     return html`<div class="display">
       <span
         class="${classMap({text: true, editable: this.editable})}"
+        tabindex="${focusable ? '0' : nothing}"
+        role="${focusable ? 'button' : nothing}"
+        title="${focusable ? this._('Click to edit') : nothing}"
         @click="${this._handleTextClick}"
+        @keydown="${this._handleTextKeyDown}"
         >${this.value || this.placeholder}</span
       >
-      ${this.editable
+      ${this.editable && !this.bare
         ? html`
             <md-icon-button
               id="btn-edit"
@@ -140,16 +155,20 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
   // The buttons keep the focus in the input on mousedown, so that it does
   // not save on blur before the button is clicked
   _renderEditing() {
+    const input = html`<input
+      type="text"
+      aria-label="${this._('Title')}"
+      aria-invalid="${this._invalid}"
+      @keydown="${this._handleKeyDown}"
+      @input="${this._handleInput}"
+      @blur="${this._handleBlur}"
+    />`
+    if (this.bare) {
+      return html`<div class="editing">${input}</div>`
+    }
     return html`
       <div class="editing">
-        <input
-          type="text"
-          aria-label="${this._('Title')}"
-          aria-invalid="${this._invalid}"
-          @keydown="${this._handleKeyDown}"
-          @input="${this._handleInput}"
-          @blur="${this._handleBlur}"
-        />
+        ${input}
         <md-icon-button
           id="btn-save"
           class="edit"
@@ -203,6 +222,13 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
 
   _handleTextClick() {
     if (this.editable) {
+      this._handleEdit()
+    }
+  }
+
+  _handleTextKeyDown(e) {
+    if (this.bare && this.editable && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault()
       this._handleEdit()
     }
   }
@@ -268,7 +294,10 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
     this._editing = false
     await this.updateComplete
     if (restoreFocus) {
-      this.renderRoot.getElementById('btn-edit')?.focus()
+      ;(
+        this.renderRoot.getElementById('btn-edit') ??
+        this.renderRoot.querySelector('.text.editable')
+      )?.focus()
     }
   }
 }
