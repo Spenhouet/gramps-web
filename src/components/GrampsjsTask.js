@@ -9,6 +9,8 @@ import {html, css, LitElement, nothing} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 import {
   mdiCheck,
+  mdiChevronDown,
+  mdiChevronUp,
   mdiClose,
   mdiContentCopy,
   mdiDelete,
@@ -44,6 +46,7 @@ import {
   lastHistoryEntry,
   userDisplayName,
 } from '../taskHistory.js'
+import {taskNeighbours} from '../taskNav.js'
 import {tagColorToCss} from '../color.js'
 import {sharedStyles} from '../SharedStyles.js'
 
@@ -98,6 +101,22 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
 
         .header .spacer {
           flex-grow: 1;
+        }
+
+        .position {
+          color: var(--task-secondary);
+          font-size: 14px;
+          margin-right: 4px;
+        }
+
+        md-icon-button.nav {
+          --md-icon-button-icon-size: 20px;
+          --md-icon-button-state-layer-height: 36px;
+          --md-icon-button-state-layer-width: 36px;
+          width: 36px;
+          height: 36px;
+          border: 1px solid var(--task-border);
+          border-radius: 10px;
         }
 
         .menu-anchor {
@@ -508,6 +527,8 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
       links: {type: Array},
       // the users to assign the task to, as [{name, full_name}]
       users: {type: Array},
+      // the order of the task list, as [[handle, gramps_id]]
+      order: {type: Array},
       // the user that added the task, as {name, full_name}, or null
       creator: {type: Object},
       saveNote: {attribute: false},
@@ -531,6 +552,7 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
     this.history = null
     this.links = []
     this.users = []
+    this.order = []
     this.creator = null
     // Saves the note data; resolves to whether the save succeeded
     this.saveNote = async () => false
@@ -595,11 +617,43 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  // Done and the menu
+  // position in the list, previous and next, Done and the menu
   _renderHeader() {
+    const {position, total, prev, next} = this._neighbours
     const done = this._status === 'Done'
     return html`
       <div class="header">
+        ${position > 0
+          ? html`
+              <span class="position"
+                >${this._('%s of %s', position, total)}</span
+              >
+              <md-icon-button
+                class="nav"
+                id="btn-prev"
+                ?disabled="${!prev}"
+                aria-label="${this._('Previous task (k)')}"
+                @click="${() => this._navigate(prev)}"
+              >
+                <grampsjs-icon path="${mdiChevronUp}"></grampsjs-icon>
+              </md-icon-button>
+              <grampsjs-tooltip for="btn-prev" .appState="${this.appState}"
+                >${this._('Previous task (k)')}</grampsjs-tooltip
+              >
+              <md-icon-button
+                class="nav"
+                id="btn-next"
+                ?disabled="${!next}"
+                aria-label="${this._('Next task (j)')}"
+                @click="${() => this._navigate(next)}"
+              >
+                <grampsjs-icon path="${mdiChevronDown}"></grampsjs-icon>
+              </md-icon-button>
+              <grampsjs-tooltip for="btn-next" .appState="${this.appState}"
+                >${this._('Next task (j)')}</grampsjs-tooltip
+              >
+            `
+          : ''}
         <span class="spacer"></span>
         ${this.canEdit
           ? done
@@ -1248,6 +1302,10 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
     })
   }
 
+  get _neighbours() {
+    return taskNeighbours(this.order ?? [], this.source?.handle)
+  }
+
   // the creator from the add of the task, else from the history
   get _creator() {
     return this.creator ?? historyCreator(this.history ?? [])
@@ -1292,6 +1350,19 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
       ),
       {value: '', label: this._('Unassigned')},
     ]
+  }
+
+  // Goes to the task with the Gramps ID
+  _navigate(grampsId) {
+    if (grampsId) {
+      fireEvent(this, 'nav', {path: `task/${grampsId}`})
+    }
+  }
+
+  // steps to the previous or next task in the list, for the j/k keys
+  step(direction) {
+    const {prev, next} = this._neighbours
+    this._navigate(direction < 0 ? prev : next)
   }
 
   _toggleMenu(key) {

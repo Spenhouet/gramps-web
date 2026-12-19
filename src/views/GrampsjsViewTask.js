@@ -2,7 +2,7 @@ import {html} from 'lit'
 
 import '../components/GrampsjsTask.js'
 import {GrampsjsViewSource} from './GrampsjsViewSource.js'
-import {fireEvent} from '../util.js'
+import {fireEvent, isKeyEventInInput} from '../util.js'
 import {taskNote} from '../taskConstants.js'
 import {fetchTaskUsers} from '../taskAssignee.js'
 import {creatorsFromChanges, taskCreator} from '../taskCreators.js'
@@ -15,6 +15,7 @@ import {
   ownObjects,
   taskLinks,
 } from '../taskLinks.js'
+import {loadTaskOrder} from '../taskNav.js'
 
 // links in the description point to the pages of the objects
 const NOTE_FORMAT = encodeURIComponent(
@@ -34,6 +35,7 @@ export class GrampsjsViewTask extends GrampsjsViewSource {
       _history: {type: Array},
       _citations: {type: Array},
       _users: {type: Array},
+      _order: {type: Array},
     }
   }
 
@@ -43,15 +45,34 @@ export class GrampsjsViewTask extends GrampsjsViewSource {
     this._resetExtras()
     this._users = []
     this._usersRequest = null
+    this._order = []
     this._extrasKeys = null
     this._extrasRequest = 0
     this._raw = {sourceChanges: null, noteChanges: [], noteHtml: ''}
+    this._boundHandleKey = this._handleKey.bind(this)
   }
 
   _resetExtras() {
     this._noteHtml = ''
     this._history = null
     this._citations = []
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('keydown', this._boundHandleKey)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('keydown', this._boundHandleKey)
+    super.disconnectedCallback()
+  }
+
+  update(changed) {
+    if (changed.has('active') && this.active) {
+      this._order = loadTaskOrder()
+    }
+    super.update(changed)
   }
 
   renderElement() {
@@ -63,6 +84,7 @@ export class GrampsjsViewTask extends GrampsjsViewSource {
         .history="${this._history}"
         .links="${this._links}"
         .users="${this._users}"
+        .order="${this._order}"
         .creator="${this._creator}"
         .appState="${this.appState}"
         @task:delete="${this._deleteSelf}"
@@ -91,6 +113,7 @@ export class GrampsjsViewTask extends GrampsjsViewSource {
 
   // The users load with the page, so the assignee shows by full name
   _handleObjectLoaded(data) {
+    this._order = loadTaskOrder()
     this._loadExtras(data)
     this._loadUsers()
   }
@@ -176,6 +199,27 @@ export class GrampsjsViewTask extends GrampsjsViewSource {
       this._users = users
     } finally {
       this._usersRequest = null
+    }
+  }
+
+  // j and k step to the next and previous task of the list
+  _handleKey(e) {
+    if (
+      !this.active ||
+      e.defaultPrevented ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.altKey ||
+      !['j', 'k'].includes(e.key) ||
+      isKeyEventInInput(e) ||
+      e.composedPath().some(el => el.tagName === 'GRAMPSJS-EDITOR')
+    ) {
+      return
+    }
+    const task = this.renderRoot.querySelector('grampsjs-task')
+    if (task) {
+      e.preventDefault()
+      task.step(e.key === 'k' ? -1 : 1)
     }
   }
 

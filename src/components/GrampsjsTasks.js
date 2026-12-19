@@ -85,6 +85,7 @@ import {
   loadTaskViewSettings,
   saveTaskViewSettings,
 } from '../taskViewSettings.js'
+import {saveTaskOrder} from '../taskNav.js'
 
 // the name of the task list in the stored filters and sort order
 const TASKS_VIEW = 'tasks'
@@ -489,6 +490,10 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
       })
       this._tasks = tasks
       this._hiddenDone = hidden
+      // the page of a task steps through the list in this order
+      if (this.data.length > 0) {
+        saveTaskOrder(tasks)
+      }
       this._groups = this._isGrouped
         ? groupTaskList(tasks, {by: this._sortKey, hiddenDone: hidden})
         : []

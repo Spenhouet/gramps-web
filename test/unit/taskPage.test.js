@@ -265,6 +265,22 @@ describe('task page for editors', () => {
     expect(el.saveNote).not.toHaveBeenCalled()
   })
 
+  it('steps through the task list', async () => {
+    const el = await mount(source())
+    el.order = [
+      ['s0', 'S0000'],
+      ['s1', 'S0001'],
+      ['s2', 'S0002'],
+    ]
+    await el.updateComplete
+    const navs = []
+    el.addEventListener('nav', e => navs.push(e.detail.path))
+    expect($(el, '.position').textContent).toBe('2 of 3')
+    el.step(1)
+    el.step(-1)
+    expect(navs).toEqual(['task/S0002', 'task/S0000'])
+  })
+
   it('shows the linked objects and the history', async () => {
     const el = await mount(source())
     el.links = [{objectType: 'family', grampsId: 'F0042', label: 'Tom & Eva'}]

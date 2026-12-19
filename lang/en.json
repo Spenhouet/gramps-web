@@ -587,6 +587,7 @@
   "Created by": "Created by",
   "created by %s": "created by %s",
   "Created by %s": "Created by %s",
+  "%s of %s": "%s of %s",
   "Add a description": "Add a description",
   "Changed": "Changed",
   "Checklist": "Checklist",
@@ -600,7 +601,9 @@
   "Link copied": "Link copied",
   "Make private": "Make private",
   "Make public": "Make public",
+  "Next task (j)": "Next task (j)",
   "Open as source": "Open as source",
+  "Previous task (k)": "Previous task (k)",
   "Remove tag %s": "Remove tag %s",
   "Reopen": "Reopen",
   "Show %s earlier changes": "Show %s earlier changes",
@@ -627,5 +630,7 @@
   "renamed the task to “%s”": "renamed the task to “%s”",
   "set %s from %s to %s": "set %s from %s to %s",
   "set %s to %s": "set %s to %s",
-  "unchecked “%s”": "unchecked “%s”"
+  "unchecked “%s”": "unchecked “%s”",
+  "Next task": "Next task",
+  "Previous task": "Previous task"
 }
