@@ -579,5 +579,9 @@
   "Hide done tasks after %s days": "Hide done tasks after %s days",
   "done %s": "done %s",
   "changed %s": "changed %s",
-  "No priority": "No priority"
+  "No priority": "No priority",
+  "Assignee": "Assignee",
+  "Set Assignee": "Set Assignee",
+  "Unassigned": "Unassigned",
+  "Me (%s)": "Me (%s)"
 }

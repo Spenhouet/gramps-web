@@ -1,4 +1,4 @@
-import {html, nothing} from 'lit'
+import {css, html, nothing} from 'lit'
 
 import '@material/web/textfield/filled-text-field.js'
 import '@material/web/select/outlined-select.js'
@@ -18,6 +18,14 @@ import {
   taskAttribute,
 } from '../taskConstants.js'
 import {clearTagCache, fetchAllTags} from '../tags.js'
+import {
+  assigneeOptions,
+  avatarColor,
+  fetchTaskUsers,
+  initial,
+  taskAssignee,
+  withAssignee,
+} from '../taskAssignee.js'
 
 const dataDefault = {
   _class: 'Source',
@@ -25,9 +33,34 @@ const dataDefault = {
 }
 
 export class GrampsjsViewNewTask extends GrampsjsViewNewSource {
+  static get styles() {
+    return [
+      super.styles,
+      css`
+        #select-assignee {
+          margin-left: 12px;
+        }
+
+        .avatar {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 20px;
+          height: 20px;
+          border-radius: 50%;
+          color: #fff;
+          font-size: 11px;
+          font-weight: 500;
+        }
+      `,
+    ]
+  }
+
   static get properties() {
     return {
       _todoTagHandle: {type: String},
+      // the users to assign the task to, as [{name, full_name}]
+      _users: {type: Array},
     }
   }
 
@@ -38,6 +71,13 @@ export class GrampsjsViewNewTask extends GrampsjsViewNewSource {
     this.itemPath = 'task'
     this.objClass = 'Source'
     this._todoTagHandle = ''
+    this._users = []
+  }
+
+  async firstUpdated() {
+    super.firstUpdated()
+    const {users} = await fetchTaskUsers(this.appState)
+    this._users = users
   }
 
   renderContent() {
@@ -75,6 +115,7 @@ export class GrampsjsViewNewTask extends GrampsjsViewNewSource {
             `
           )}
         </md-outlined-select>
+        ${this._renderAssigneeSelect()}
       </p>
 
       <h3 class="label">${this._('Description')}</h3>
@@ -96,6 +137,43 @@ export class GrampsjsViewNewTask extends GrampsjsViewNewSource {
 
       ${this.renderButtons()}
     `
+  }
+
+  // "Unassigned" and the users of the tree
+  _renderAssigneeSelect() {
+    const assignee = taskAssignee(this.data)
+    const lang = (this.appState?.i18n?.lang || 'en').replace('_', '-')
+    return html`
+      <md-outlined-select
+        id="select-assignee"
+        label="${this._('Assignee')}"
+        @change="${this.handleAssignee}"
+      >
+        <md-select-option value="" ?selected="${!assignee}">
+          <span slot="headline">${this._('Unassigned')}</span>
+        </md-select-option>
+        ${assigneeOptions(this._users, assignee, lang).map(
+          ({name, label}) => html`
+            <md-select-option value="${name}" ?selected="${assignee === name}">
+              <span
+                slot="start"
+                class="avatar"
+                style="background-color: ${avatarColor(name)}"
+                >${initial(label)}</span
+              >
+              <span slot="headline">${label}</span>
+            </md-select-option>
+          `
+        )}
+      </md-outlined-select>
+    `
+  }
+
+  handleAssignee(e) {
+    this.data = {
+      ...this.data,
+      attribute_list: withAssignee(this.data.attribute_list, e.target.value),
+    }
   }
 
   // eslint-disable-next-line class-methods-use-this

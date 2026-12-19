@@ -5,7 +5,7 @@ can drag to another column or move with the status menu of the card
 
 import {html, css, LitElement, nothing} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
-import {mdiFlagOutline, mdiPlus} from '@mdi/js'
+import {mdiAccountOutline, mdiFlagOutline, mdiPlus} from '@mdi/js'
 
 import '@material/web/button/text-button'
 import '@material/web/iconbutton/icon-button'
@@ -13,6 +13,7 @@ import '@material/web/menu/menu'
 import '@material/web/menu/menu-item'
 
 import './GrampsjsTagChips.js'
+import './GrampsjsAssigneeAvatars.js'
 import './GrampsjsIcon.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -29,6 +30,12 @@ import {
   visibleTaskTags,
 } from '../taskConstants.js'
 import {groupTasksByStatus} from '../taskBoard.js'
+import {
+  ASSIGNEE,
+  assigneeMenuItems,
+  assigneePeople,
+  taskAssignee,
+} from '../taskAssignee.js'
 
 // a copy of the task with another status
 function withStatus(task, status) {
@@ -163,11 +170,25 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
           flex: 1;
         }
 
+        grampsjs-assignee-avatars {
+          --grampsjs-avatar-size: 20px;
+        }
+
         .card-meta md-icon-button {
           --md-icon-button-icon-size: 18px;
           width: 28px;
           height: 28px;
           margin: -4px 0 -4px -6px;
+        }
+
+        /* the avatar sits in the middle of the hover circle */
+        .card-meta md-icon-button.assignee-button {
+          --md-icon-button-icon-size: 20px;
+          margin: -4px;
+        }
+
+        .assignee-button grampsjs-assignee-avatars {
+          display: flex;
         }
 
         .prio {
@@ -214,6 +235,8 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
       tasks: {type: Array},
       // the number of hidden done tasks
       hiddenDone: {type: Number},
+      // the users of the tree as [{name, full_name}]
+      users: {type: Array},
       _dragHandle: {type: String},
       _dropStatus: {type: String},
       // statuses set by a drop, until the tasks reload
@@ -225,11 +248,14 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.tasks = []
     this.hiddenDone = 0
+    this.users = []
     this._dragHandle = ''
     this._dropStatus = null
     this._moved = {}
     // the task whose status button opened the status menu
     this._menuTask = null
+    // the task whose avatar opened the assignee menu
+    this._assigneeTask = null
   }
 
   get _canEdit() {
@@ -257,7 +283,8 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
         ${this._columns.map(column => this._renderColumn(column))}
       </div>
       ${this._canEdit
-        ? html`${this._renderStatusMenu()} ${this._renderPriorityMenu()}`
+        ? html`${this._renderStatusMenu()} ${this._renderPriorityMenu()}
+          ${this._renderAssigneeMenu()}`
         : ''}
     `
   }
@@ -343,6 +370,7 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
         : ''}
       <div class="card-meta">
         ${this._canEdit ? this._renderStatusButton(task, status) : ''}
+        ${this._renderAssignee(task)}
         <span class="spacer"></span>
         ${this._renderAge(task)} ${this._renderPriority(task)}
       </div>
@@ -414,6 +442,93 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
       @click="${e => this._openPriorityMenu(e, task)}"
       >${iconHtml}</md-icon-button
     >`
+  }
+
+  // The avatar of the assignee; for editors a button that opens the
+  // assignee menu, with a faint person icon for tasks without assignee
+  _renderAssignee(task) {
+    const people = assigneePeople(task, this.users)
+    if (!this._canEdit) {
+      return people.length > 0
+        ? html`<grampsjs-assignee-avatars
+            .appState="${this.appState}"
+            .people="${people}"
+          ></grampsjs-assignee-avatars>`
+        : ''
+    }
+    const text =
+      people.length > 0
+        ? `${this._('Assignee')}: ${people[0].label}`
+        : this._('Set Assignee')
+    return html`<md-icon-button
+      class="assignee-button"
+      aria-label="${text}"
+      title="${text}"
+      @click="${e => this._openAssigneeMenu(e, task)}"
+      >${people.length > 0
+        ? html`<grampsjs-assignee-avatars
+            no-tooltip
+            .appState="${this.appState}"
+            .people="${people}"
+          ></grampsjs-assignee-avatars>`
+        : html`<grampsjs-icon
+            path="${mdiAccountOutline}"
+            color="var(--grampsjs-body-font-color-38)"
+            height="18"
+            width="18"
+          ></grampsjs-icon>`}</md-icon-button
+    >`
+  }
+
+  _renderAssigneeMenu() {
+    return html`
+      <md-menu
+        id="card-assignee-menu"
+        positioning="fixed"
+        @closed="${() => {
+          this._assigneeTask = null
+        }}"
+      >
+        ${assigneeMenuItems(this.users, this._locale).map(
+          item => html`
+            <md-menu-item
+              @click="${() =>
+                this._setAssignee(this._assigneeTask, item.value)}"
+            >
+              ${item.avatar
+                ? html`<grampsjs-assignee-avatars
+                    slot="start"
+                    no-tooltip
+                    .appState="${this.appState}"
+                    .people="${[item.avatar]}"
+                  ></grampsjs-assignee-avatars>`
+                : ''}
+              <div slot="headline">
+                ${item.raw ? item.label : this._(item.label)}
+              </div>
+            </md-menu-item>
+          `
+        )}
+      </md-menu>
+    `
+  }
+
+  _openAssigneeMenu(e, task) {
+    const menu = this.renderRoot.getElementById('card-assignee-menu')
+    this._assigneeTask = task
+    menu.anchorElement = e.currentTarget
+    menu.open = true
+  }
+
+  _setAssignee(task, value) {
+    if (!task || !this._canEdit || value === taskAssignee(task)) {
+      return
+    }
+    fireEvent(this, 'tasks:update-attribute', {
+      objects: [task],
+      key: ASSIGNEE,
+      value,
+    })
   }
 
   // Intl needs `pt-BR` for the app's `pt_BR`

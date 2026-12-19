@@ -14,6 +14,8 @@ import {
   mdiTimelapse,
 } from '@mdi/js'
 
+import {countValues, isUser, taskAssignee, userLabel} from './taskAssignee.js'
+
 export const TASK_STATUSES = ['Open', 'In Progress', 'Blocked', 'Done']
 
 // the values the app sets; any number below 5 counts as high and any number
@@ -208,7 +210,9 @@ function attributeRules(attribute, rules, pattern = anyOf) {
 }
 
 // Filter sections of the task list, which filter the loaded tasks. Their
-// rules are {name: 'Status' | 'Priority', values: [label]}.
+// rules are {name: 'Status' | 'Priority', values: [label]},
+// {name: 'Assignee', values: [user name, or '' for none]},
+// and {name: 'AssignedToMe', values: []}.
 export function taskStatusFilter(_) {
   return {
     id: 'taskStatus',
@@ -243,8 +247,85 @@ export function taskPriorityFilter(_) {
   }
 }
 
+export const ASSIGNED_TO_ME_RULE = {name: 'AssignedToMe', values: []}
+
 function ruleValues(rules, name) {
   return rules.filter(rule => rule.name === name).map(rule => rule.values[0])
+}
+
+// The values with their counts, with those of `selected` that no task has
+// added with a count of 0, so their pills keep a label
+function countWithSelected(values, selected, label, locale) {
+  const counts = countValues(values, label, locale)
+  for (const value of selected) {
+    if (!counts.some(entry => entry.value === value)) {
+      counts.push({value, count: 0})
+    }
+  }
+  return counts
+}
+
+// The signed-in user first, as "Me (<full name>)" with the rule that always
+// means whoever is signed in, so saved views work for everyone; then the
+// other assignees of the tasks and "Unassigned", each with its number of
+// tasks. The values that name the signed-in user are counted by the first
+// entry and not listed again, unless a saved filter selects one of them.
+// `users` gives the full names; values that are no user are shown as they are.
+export function taskAssigneeFilter(
+  _,
+  tasks,
+  {users = [], me = null, selected = [], locale = undefined} = {}
+) {
+  const assignees = tasks.map(taskAssignee)
+  const label = value => userLabel(value, users)
+  const selectedValues = ruleValues(selected, 'Assignee').filter(Boolean)
+  const counts = countWithSelected(
+    assignees.filter(value => value && !isUser(value, me)),
+    selectedValues,
+    label,
+    locale
+  )
+  return {
+    id: 'taskAssignee',
+    label: _('Assignee'),
+    pillLabel: _('Assignee'),
+    editor: 'checkboxes',
+    local: true,
+    entries: [
+      ...(me
+        ? [
+            {
+              label: _('Me (%s)', me.full_name?.trim() || me.name),
+              count: assignees.filter(value => isUser(value, me)).length,
+              rule: ASSIGNED_TO_ME_RULE,
+            },
+          ]
+        : []),
+      ...counts.map(({value, count}) => ({
+        label: label(value),
+        count,
+        rule: {name: 'Assignee', values: [value]},
+      })),
+      {
+        label: _('Unassigned'),
+        count: assignees.filter(value => !value).length,
+        rule: {name: 'Assignee', values: ['']},
+      },
+    ],
+    // the assignee is the Assignee attribute, which holds a user name; Gramps
+    // can't match a missing attribute or the signed-in user, so Unassigned
+    // and "Me" have no Gramps rule
+    grampsRules: rules => {
+      if (
+        rules.some(
+          rule => rule.name === ASSIGNED_TO_ME_RULE.name || !rule.values?.[0]
+        )
+      ) {
+        return null
+      }
+      return attributeRules('Assignee', rules)
+    },
+  }
 }
 
 // Filter section of the task list by the time of the last change. Its rules
@@ -324,26 +405,34 @@ function isChanged(task, rule, now) {
 }
 
 // The tasks with any of the filtered statuses, any of the filtered
-// priorities, any of the filtered times of the last change and a link to
-// any of the filtered objects. `now` is in seconds, like a task's change;
+// priorities, any of the filtered assignees, any of the filtered times of
+// the last change and a link to any of the filtered objects. `me` is the
+// signed-in user. `now` is in seconds, like a task's change;
 // `linked` holds what linkingHandles gives for each linkedObjectKey.
 export function filterTasks(
   tasks,
   rules,
-  {now = Date.now() / 1000, linked = {}} = {}
+  {me = null, now = Date.now() / 1000, linked = {}} = {}
 ) {
   const statuses = ruleValues(rules, 'Status')
   const priorities = ruleValues(rules, 'Priority')
+  const assignees = ruleValues(rules, 'Assignee')
+  const toMe = rules.some(rule => rule.name === ASSIGNED_TO_ME_RULE.name)
   const changed = rules.filter(rule =>
     ['ChangedWithin', 'ChangedBefore'].includes(rule.name)
   )
   const links = rules.filter(rule => rule.name === 'LinkedObject')
+  const assigneeMatches = task => {
+    const value = taskAssignee(task)
+    return assignees.includes(value) || (toMe && isUser(value, me))
+  }
   return tasks.filter(
     task =>
       (statuses.length === 0 ||
         statuses.includes(taskAttribute(task, 'Status'))) &&
       (priorities.length === 0 ||
         priorities.includes(priorityLabel(taskAttribute(task, 'Priority')))) &&
+      ((assignees.length === 0 && !toMe) || assigneeMatches(task)) &&
       (changed.length === 0 ||
         changed.some(rule => isChanged(task, rule, now))) &&
       (links.length === 0 ||

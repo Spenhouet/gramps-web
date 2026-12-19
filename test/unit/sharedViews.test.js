@@ -18,7 +18,11 @@ import {
 import {loadSavedFilters, saveView} from '../../src/savedFilters.js'
 import {viewFilters, viewStatus} from '../../src/savedViews.js'
 import {tagFilter, textFilter} from '../../src/filterDefinitions.js'
-import {taskPriorityFilter, taskStatusFilter} from '../../src/taskConstants.js'
+import {
+  taskAssigneeFilter,
+  taskPriorityFilter,
+  taskStatusFilter,
+} from '../../src/taskConstants.js'
 import '../../src/components/GrampsjsSavedViews.js'
 
 const _ = s => s
@@ -174,6 +178,29 @@ describe('viewToCustomFilter', () => {
     const pattern = new RegExp(rule.values[1])
     expect(['0', '1', '4', '6', '9'].every(v => pattern.test(v))).toBe(true)
     expect(['5', '10', ''].some(v => pattern.test(v))).toBe(false)
+  })
+
+  it('keeps assignees as the Assignee attribute', () => {
+    const selected = [{name: 'Assignee', values: ['Anna']}]
+    const assignee = taskAssigneeFilter(x => x, [], {selected})
+    const one = [{name: 'Assignee', values: ['Anna']}]
+    const two = [...one, {name: 'Assignee', values: ['Bert.B']}]
+    expect(assignee.grampsRules(one)).toEqual([
+      {name: 'HasAttribute', values: ['Assignee', '^(?:Anna)$'], regex: true},
+    ])
+    const [rule] = assignee.grampsRules(two)
+    const pattern = new RegExp(rule.values[1])
+    expect(['Anna', 'Bert.B'].every(v => pattern.test(v))).toBe(true)
+    expect(['Annabel', 'BertXB', ''].some(v => pattern.test(v))).toBe(false)
+    expect(assignee.grampsRules([])).toEqual([])
+  })
+
+  it('leaves Unassigned and "Assigned to me" out of the custom filter', () => {
+    const assignee = taskAssigneeFilter(x => x, [])
+    const unassigned = {name: 'Assignee', values: ['']}
+    const toMe = {name: 'AssignedToMe', values: []}
+    expect(assignee.grampsRules([unassigned])).toBe(null)
+    expect(assignee.grampsRules([toMe])).toBe(null)
   })
 
   it('keeps an "or" filter without rules of the list', () => {

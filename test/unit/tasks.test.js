@@ -262,7 +262,7 @@ describe('GrampsjsTasks', () => {
     const el = await mount({data})
     expect($$(el, '.task-item md-checkbox')).toHaveLength(3)
     const actions = $$(el, '.batch-actions md-outlined-button')
-    expect(actions).toHaveLength(2)
+    expect(actions).toHaveLength(3)
     expect(actions.every(button => button.disabled)).toBe(true)
   })
 
@@ -549,6 +549,149 @@ describe('GrampsjsViewTasks bulk update', () => {
     ])
     expect(view.events[1].detail).toEqual({message: 'one'})
   })
+
+  it('removes the attribute for an empty value and skips unchanged tasks', async () => {
+    const view = makeView([{data: {}}])
+    const assigned = {
+      ...task('a', {status: 'Open'}),
+      attribute_list: [
+        {type: 'Status', value: 'Open'},
+        {type: 'Assignee', value: 'alice'},
+      ],
+    }
+    await view._handleUpdateAttribute({
+      detail: {objects: [assigned, task('b')], key: 'Assignee', value: ''},
+    })
+    expect(view.appState.apiPut).toHaveBeenCalledTimes(1)
+    const [url, body] = view.appState.apiPut.mock.calls[0]
+    expect(url).toBe('/api/sources/a')
+    expect(body.attribute_list).toEqual([{type: 'Status', value: 'Open'}])
+  })
+})
+
+describe('GrampsjsTasks people', () => {
+  const users = [{name: 'jsmith', full_name: 'John Smith'}]
+  const assigned = (handle, value) => ({
+    ...task(handle, {status: 'Open', change: Date.now() / 1000}),
+    attribute_list: [
+      {type: 'Status', value: 'Open'},
+      {type: 'Assignee', value},
+    ],
+  })
+  const data = [assigned('a', 'jsmith'), assigned('b', 'Alice'), task('c')]
+
+  it('shows the assignee as avatar with the full name of the user', async () => {
+    const el = await mount({data, users})
+    const avatars = $$(el, '.task-item grampsjs-assignee-avatars')
+    expect(avatars.map(a => a.people)).toEqual([
+      [{name: 'jsmith', label: 'John Smith'}],
+      [{name: 'Alice', label: 'Alice'}],
+    ])
+  })
+
+  it('filters by "Assigned to me"', async () => {
+    const el = await mount({data, users, me: users[0]})
+    el._localFilters = [{name: 'AssignedToMe', values: []}]
+    await el.updateComplete
+    expect(el._tasks.map(t => t.handle)).toEqual(['a'])
+  })
+
+  it('counts the views again once the signed-in user is known', async () => {
+    const el = await mount({data: [], users})
+    el.data = data
+    await el.updateComplete
+    const mine = {
+      filters: [],
+      localFilters: [{name: 'AssignedToMe', values: []}],
+    }
+    expect(el._viewCounter(mine)).toBe(0)
+    el.me = users[0]
+    await el.updateComplete
+    expect(el._viewCounter(mine)).toBe(1)
+  })
+
+  it('sets and removes the assignee of the selected tasks', async () => {
+    const el = await mount({data, users})
+    const items = $$(el, '#assignee-menu md-menu-item')
+    const text = item => item.textContent.split(/\s+/).join(' ').trim()
+    expect(items.map(text)).toEqual(['John Smith', 'Unassigned'])
+    expect(items[0].querySelector('grampsjs-assignee-avatars').people).toEqual([
+      {name: 'jsmith', label: 'John Smith'},
+    ])
+    await check(el, 0)
+    items[0].click()
+    await check(el, 1)
+    items[1].click()
+    expect(el.updates).toEqual([
+      {objects: [data[0]], key: 'Assignee', value: 'jsmith'},
+      {objects: [data[1]], key: 'Assignee', value: ''},
+    ])
+  })
+
+  it('sets the assignee of one task from its avatar', async () => {
+    const el = await mount({data, users})
+    const paths = []
+    el.addEventListener('nav', e => paths.push(e.detail.path))
+    const buttons = $$(el, '.task-item .assignee-label md-icon-button')
+    expect(buttons).toHaveLength(3)
+    // a task without assignee shows a faint person icon instead
+    expect(buttons[2].querySelector('grampsjs-icon')).not.toBeNull()
+    expect(buttons[2].getAttribute('aria-label')).toBe('Set Assignee')
+    buttons[1].click()
+    await el.updateComplete
+    expect(paths).toEqual([])
+    const menu = $(el, '#row-assignee-menu')
+    expect(menu.anchorElement).toBe(buttons[1])
+    const items = [...menu.querySelectorAll('md-menu-item')]
+    items[0].click()
+    // the same assignee again changes nothing
+    el._setAssignee(data[0], 'jsmith')
+    el._setAssignee(data[0], '')
+    expect(el.updates).toEqual([
+      {objects: [data[1]], key: 'Assignee', value: 'jsmith'},
+      {objects: [data[0]], key: 'Assignee', value: ''},
+    ])
+  })
+
+  it('shows viewers the avatar without a button', async () => {
+    const el = await mount({
+      data,
+      users,
+      appState: appStateFor({canEdit: false}),
+    })
+    expect($(el, '.assignee-label')).toBeNull()
+    expect($(el, '#row-assignee-menu')).toBeNull()
+    expect($$(el, '.task-item grampsjs-assignee-avatars')).toHaveLength(2)
+  })
+
+  it('sets the assignee of a card from its avatar', async () => {
+    localStorage.clear()
+    const el = await mount({data, users})
+    layoutButton(el, 'board').click()
+    await el.updateComplete
+    const board = $(el, 'grampsjs-task-board')
+    await board.updateComplete
+    const buttons = [
+      ...board.shadowRoot.querySelectorAll(
+        '.card md-icon-button.assignee-button'
+      ),
+    ]
+    expect(buttons).toHaveLength(3)
+    buttons[2].click()
+    await board.updateComplete
+    const menu = board.shadowRoot.getElementById('card-assignee-menu')
+    expect(menu.anchorElement).toBe(buttons[2])
+    const items = [...menu.querySelectorAll('md-menu-item')]
+    expect(items.map(item => item.textContent.trim())).toEqual([
+      'John Smith',
+      'Unassigned',
+    ])
+    items[0].click()
+    expect(el.updates).toEqual([
+      {objects: [data[2]], key: 'Assignee', value: 'jsmith'},
+    ])
+    localStorage.clear()
+  })
 })
 
 describe('GrampsjsTasks done tasks and board', () => {
@@ -563,7 +706,10 @@ describe('GrampsjsTasks done tasks and board', () => {
 
   const tagged = {
     ...task('t', {status: 'Open', change: now - 16 * 60}),
-    attribute_list: [{type: 'Status', value: 'Open'}],
+    attribute_list: [
+      {type: 'Status', value: 'Open'},
+      {type: 'Assignee', value: 'alice'},
+    ],
     extended: {
       tags: [{name: 'ToDo'}, {name: 'Archive'}, {name: 'Letters'}],
     },

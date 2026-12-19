@@ -9,6 +9,7 @@ import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 
 import {fireEvent, toWritableObject} from '../util.js'
 import {rulesEqual} from '../filterDefinitions.js'
+import {fetchTaskUsers} from '../taskAssignee.js'
 
 export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
   static get styles() {
@@ -30,6 +31,8 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
       _filters: {type: Array},
       // the number of tasks without filters, -1 while unknown
       _unfilteredCount: {type: Number},
+      _users: {type: Array},
+      _me: {type: Object},
     }
   }
 
@@ -38,6 +41,10 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._data = []
     this._filters = []
     this._unfilteredCount = -1
+    this._users = []
+    this._me = null
+    // whether the users have been requested
+    this._usersRequested = false
     // URI of the latest request of the task list
     this._latestUri = ''
   }
@@ -48,6 +55,8 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
         .appState="${this.appState}"
         .data="${this._data}"
         total="${this._unfilteredCount}"
+        .users="${this._users}"
+        .me="${this._me}"
         ?loading="${this.loading}"
         @tasks:update-attribute="${this._handleUpdateAttribute}"
         @filters:changed="${this._handleFiltersChanged}"
@@ -102,6 +111,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (isFiltered && this._unfilteredCount < 0) {
       this._fetchUnfilteredCount()
     }
+    this._fetchUsers()
     const data = await this.appState.apiGet(uri)
     // a later request has replaced this one
     if (uri !== this._latestUri) {
@@ -121,15 +131,33 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
   }
 
-  // Updates the tasks one after another and reports the first failure
+  // the users to assign tasks to, once per view
+  async _fetchUsers() {
+    if (this._usersRequested) {
+      return
+    }
+    this._usersRequested = true
+    const {users, me} = await fetchTaskUsers(this.appState)
+    this._users = users
+    this._me = me
+  }
+
+  // Updates the tasks one after another and reports the first failure. An
+  // empty value removes the attribute; tasks that have the value already
+  // are left as they are.
   async _handleUpdateAttribute(event) {
     const {objects, key, value} = event.detail
     let error = ''
     for (const object of objects) {
+      const old = object.attribute_list?.find(att => att.type === key)?.value
+      if ((old ?? '') === value) {
+        // eslint-disable-next-line no-continue
+        continue
+      }
       const rest = toWritableObject(object)
       rest.attribute_list = [
         ...rest.attribute_list.filter(att => att.type !== key),
-        {_class: 'SrcAttribute', type: key, value},
+        ...(value ? [{_class: 'SrcAttribute', type: key, value}] : []),
       ]
       // eslint-disable-next-line no-await-in-loop
       const result = await this.appState.apiPut(

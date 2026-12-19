@@ -6,6 +6,7 @@ a board
 import {html, css, LitElement, nothing} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 import {
+  mdiAccountOutline,
   mdiCheck,
   mdiChevronDown,
   mdiFlagOutline,
@@ -28,6 +29,7 @@ import './GrampsjsTagChips.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
 import './GrampsjsTaskBoard.js'
+import './GrampsjsAssigneeAvatars.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
@@ -54,6 +56,7 @@ import {
   taskAgeLabel,
   sortTasks,
   statusIcon,
+  taskAssigneeFilter,
   taskAttribute,
   taskChangedFilter,
   taskLinkedFilter,
@@ -62,6 +65,12 @@ import {
   visibleTaskTags,
 } from '../taskConstants.js'
 import {loadViewState, saveViewState} from '../viewFilterState.js'
+import {
+  ASSIGNEE,
+  assigneeMenuItems,
+  assigneePeople,
+  taskAssignee,
+} from '../taskAssignee.js'
 import {
   HIDE_DONE_DAYS,
   collapseKey,
@@ -205,6 +214,21 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         .menu-anchor {
           position: relative;
           display: inline-block;
+        }
+
+        md-menu-item grampsjs-assignee-avatars {
+          --grampsjs-avatar-size: 20px;
+        }
+
+        /* the avatar sits in the middle of the button's hover circle, and
+        the button doesn't make the row taller */
+        .assignee-label md-icon-button {
+          --md-icon-button-icon-size: 24px;
+          margin: -8px;
+        }
+
+        .assignee-label grampsjs-assignee-avatars {
+          display: flex;
         }
 
         md-checkbox {
@@ -360,9 +384,13 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
       total: {type: Number},
       // whether filters for the server apply to the loaded tasks
       _hasServerFilters: {type: Boolean},
+      // the users of the tree as [{name, full_name}], and the signed-in user
+      users: {type: Array},
+      me: {type: Object},
       _selectedHandles: {type: Array},
       _statusMenuTask: {type: Object},
       _priorityMenuTask: {type: Object},
+      _assigneeMenuTask: {type: Object},
       // rules of the status and priority filters
       _localFilters: {type: Array},
       // counts the tasks of the saved views, see GrampsjsFilters.js
@@ -385,10 +413,13 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     this.loading = false
     this.total = -1
     this._hasServerFilters = false
+    this.users = []
+    this.me = null
     this._selectedHandles = []
     // the task whose status icon opened the status menu
     this._statusMenuTask = null
     this._priorityMenuTask = null
+    this._assigneeMenuTask = null
     this._localFilters = []
     this._linked = {}
     // the rules of the other filters, which the loaded tasks match
@@ -417,12 +448,15 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   // Selected tasks that are no longer listed, e.g. after a filter change or
   // a reload, are deselected
   willUpdate(changed) {
-    // the tasks are counted once loaded, and again once the linked objects
-    // are known, which some views filter by
+    // the tasks are counted once loaded, and again once the user or the
+    // linked objects are known, which some views filter by
     if (changed.has('data') && changed.get('data') !== undefined) {
       this._dataLoaded = true
     }
-    if (this._dataLoaded && ['data', '_linked'].some(p => changed.has(p))) {
+    if (
+      this._dataLoaded &&
+      ['data', 'me', '_linked'].some(prop => changed.has(prop))
+    ) {
       this._viewCounter = this._newViewCounter()
     }
     if (changed.has('data') || changed.has('_localFilters')) {
@@ -430,6 +464,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     }
     const props = [
       'data',
+      'me',
       '_localFilters',
       '_sortKey',
       '_linked',
@@ -467,7 +502,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _filterTasks(rules) {
-    return filterTasks(this.data, rules, {linked: this._linked})
+    return filterTasks(this.data, rules, {me: this.me, linked: this._linked})
   }
 
   // Loads what links to the objects of the linked object filter, with one
@@ -505,22 +540,30 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   _newViewCounter() {
     const tasks = this.data
     const serverFilters = this._serverFilters
-    const options = {linked: this._linked}
+    const options = {me: this.me, linked: this._linked}
     return ({filters, localFilters}) =>
       rulesEqual(filters, serverFilters)
         ? filterTasks(tasks, localFilters, options).length
         : null
   }
 
-  // The status, priority and last change entries count the loaded tasks
+  // The status, priority and last change entries count the loaded tasks,
+  // the assignee entries count them by assignee
   get _filterDefinitions() {
-    const _ = s => this._(s)
+    const _ = (s, ...args) => this._(s, ...args)
     const countOf = rules => this._filterTasks(rules).length
     const selected = this._localFilters
+    const locale = this._locale
     return [
       textFilter(_, {label: 'Title', rule: 'MatchesTitleSubstringOf'}),
       withCounts(taskStatusFilter(_), selected, countOf),
       withCounts(taskPriorityFilter(_), selected, countOf),
+      taskAssigneeFilter(_, this.data, {
+        users: this.users,
+        me: this.me,
+        selected,
+        locale,
+      }),
       tagFilter(_),
       withCounts(taskChangedFilter(_), selected, countOf),
       taskLinkedFilter(_),
@@ -590,7 +633,8 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
                 ${this._renderHiddenDone()}`}
           </div>`}
       ${this._canEdit
-        ? html`${this._renderStatusMenu()} ${this._renderPriorityMenu()}`
+        ? html`${this._renderStatusMenu()} ${this._renderPriorityMenu()}
+          ${this._renderAssigneeMenu()}`
         : ''}
     `
   }
@@ -650,6 +694,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         .appState="${this.appState}"
         .tasks="${this._tasks}"
         .hiddenDone="${this._hiddenDone}"
+        .users="${this.users}"
         @tasks:show-hidden-done="${this._handleShowHiddenDone}"
       ></grampsjs-task-board>
     `
@@ -887,19 +932,116 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  // items are {label, value, icon}
+  // the users to assign, and "Unassigned", which removes the assignee
+  get _assigneeItems() {
+    return assigneeMenuItems(this.users, this._locale)
+  }
+
+  // the menu of the assignee avatars of the rows, which sets one task's
+  // assignee
+  _renderAssigneeMenu() {
+    return html`
+      <md-menu
+        id="row-assignee-menu"
+        positioning="fixed"
+        @closed="${() => {
+          this._assigneeMenuTask = null
+        }}"
+      >
+        ${this._renderMenuItems(this._assigneeItems, value =>
+          this._setAssignee(this._assigneeMenuTask, value)
+        )}
+      </md-menu>
+    `
+  }
+
+  _openAssigneeMenu(e, task) {
+    const menu = this.renderRoot.getElementById('row-assignee-menu')
+    this._assigneeMenuTask = task
+    menu.anchorElement = e.currentTarget
+    menu.open = true
+  }
+
+  _setAssignee(task, value) {
+    if (task && value !== taskAssignee(task)) {
+      fireEvent(this, 'tasks:update-attribute', {
+        objects: [task],
+        key: ASSIGNEE,
+        value,
+      })
+    }
+  }
+
+  // The avatar of the assignee; for editors a button that opens the
+  // assignee menu, with a faint person icon for tasks without assignee
+  _renderAssignee(task) {
+    const people = assigneePeople(task, this.users)
+    if (!this._canEdit) {
+      return people.length > 0
+        ? html`<grampsjs-assignee-avatars
+            .appState="${this.appState}"
+            .people="${people}"
+          ></grampsjs-assignee-avatars>`
+        : ''
+    }
+    const id = `assignee-icon-${task.handle}`
+    const tooltip =
+      people.length > 0
+        ? `${this._('Assignee')}: ${people[0].label}`
+        : this._('Set Assignee')
+    return html`
+      <span class="assignee-label">
+        <md-icon-button
+          id="${id}"
+          aria-label="${tooltip}"
+          @click="${e => this._openAssigneeMenu(e, task)}"
+        >
+          ${people.length > 0
+            ? html`<grampsjs-assignee-avatars
+                no-tooltip
+                .appState="${this.appState}"
+                .people="${people}"
+              ></grampsjs-assignee-avatars>`
+            : html`<grampsjs-icon
+                path="${mdiAccountOutline}"
+                color="var(--grampsjs-body-font-color-38)"
+                height="20"
+                width="20"
+              ></grampsjs-icon>`}
+        </md-icon-button>
+        <grampsjs-tooltip for="${id}" .appState="${this.appState}"
+          >${tooltip}</grampsjs-tooltip
+        >
+      </span>
+    `
+  }
+
+  // items are {label, value} with an `icon` {path, color} or the user name
+  // of an `avatar`; `raw` labels are not translated
   _renderMenuItems(items, onSelect) {
     return items.map(
       item => html`
         <md-menu-item @click="${() => onSelect(item.value)}">
-          <grampsjs-icon
-            slot="start"
-            path="${item.icon.path}"
-            color="${item.icon.color ?? nothing}"
-            height="20"
-            width="20"
-          ></grampsjs-icon>
-          <div slot="headline">${this._(item.label)}</div>
+          ${item.icon
+            ? html`<grampsjs-icon
+                slot="start"
+                path="${item.icon.path}"
+                color="${item.icon.color ?? nothing}"
+                height="20"
+                width="20"
+              ></grampsjs-icon>`
+            : ''}
+          ${item.avatar
+            ? html`<grampsjs-assignee-avatars
+                slot="start"
+                no-tooltip
+                .appState="${this.appState}"
+                .people="${[item.avatar]}"
+              ></grampsjs-assignee-avatars>`
+            : ''}
+          <div slot="headline">
+            ${item.raw ? item.label : this._(item.label)}
+          </div>
         </md-menu-item>
       `
     )
@@ -931,6 +1073,12 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
             this._('Set Status'),
             this._statusItems,
             'Status'
+          )}
+          ${this._renderActionMenu(
+            'assignee',
+            this._('Set Assignee'),
+            this._assigneeItems,
+            ASSIGNEE
           )}
         </div>
       </div>
@@ -978,7 +1126,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         </div>
       </div>
       <div class="task-meta">
-        ${this._renderAge(task, 'age-wide')}
+        ${this._renderAge(task, 'age-wide')} ${this._renderAssignee(task)}
         <span class="prio-icon"
           >${this._priorityIcon(taskAttribute(task, 'Priority'), task)}</span
         >
