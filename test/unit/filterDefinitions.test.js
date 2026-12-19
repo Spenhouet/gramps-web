@@ -10,6 +10,7 @@ import {
   privacyFilter,
   propertiesFilter,
   removePill,
+  resultCountLabel,
   sectionRules,
   setSectionRules,
   tagFilter,
@@ -279,5 +280,22 @@ describe('pills', () => {
 
   it('removes pills', () => {
     expect(removePill([todoPill, birthPill], 0)).toEqual([birthPill])
+  })
+})
+
+describe('result count', () => {
+  it('shows the filtered count of the total', () => {
+    expect(resultCountLabel(_, 18, 505)).toBe('18 of 505')
+  })
+
+  it('formats the numbers for the language', () => {
+    expect(resultCountLabel(_, 1200, 3214, 'de')).toBe('1.200 of 3.214')
+    expect(resultCountLabel(_, 0, 3214, 'pt_BR')).toBe('0 of 3.214')
+  })
+
+  it('is empty while a count is unknown', () => {
+    expect(resultCountLabel(_, -1, 505)).toBe('')
+    expect(resultCountLabel(_, 18, -1)).toBe('')
+    expect(resultCountLabel(_, Number('x'), 505)).toBe('')
   })
 })

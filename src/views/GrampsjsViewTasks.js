@@ -28,6 +28,8 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     return {
       _data: {type: Array},
       _filters: {type: Array},
+      // the number of tasks without filters, -1 while unknown
+      _unfilteredCount: {type: Number},
     }
   }
 
@@ -35,6 +37,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     super()
     this._data = []
     this._filters = []
+    this._unfilteredCount = -1
     // URI of the latest request of the task list
     this._latestUri = ''
   }
@@ -44,6 +47,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
       <grampsjs-tasks
         .appState="${this.appState}"
         .data="${this._data}"
+        total="${this._unfilteredCount}"
         ?loading="${this.loading}"
         @tasks:update-attribute="${this._handleUpdateAttribute}"
         @filters:changed="${this._handleFiltersChanged}"
@@ -86,6 +90,10 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
       this.appState.i18n.lang || 'en'
     }&sort=-gramps_id&extend=tag_list`
     this._latestUri = uri
+    const isFiltered = this._filters.length > 0
+    if (isFiltered && this._unfilteredCount < 0) {
+      this._fetchUnfilteredCount()
+    }
     const data = await this.appState.apiGet(uri)
     // a later request has replaced this one
     if (uri !== this._latestUri) {
@@ -95,6 +103,9 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     if ('data' in data) {
       this.error = false
       this._data = data.data
+      if (!isFiltered) {
+        this._unfilteredCount = data.data.length
+      }
     }
     if ('error' in data) {
       this.error = true
@@ -144,7 +155,22 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   handleUpdateStaleData() {
+    this._unfilteredCount = -1
     this._fetchData()
+  }
+
+  // The number of all tasks, from the total count of a request for one
+  async _fetchUnfilteredCount() {
+    const rules = {rules: [{name: 'HasTag', values: ['ToDo']}]}
+    const data = await this.appState.apiGet(
+      `/api/sources/?keys=handle&page=1&pagesize=1&rules=${encodeURIComponent(
+        JSON.stringify(rules)
+      )}`
+    )
+    const count = Number(data?.total_count)
+    if ('data' in data && !Number.isNaN(count)) {
+      this._unfilteredCount = count
+    }
   }
 }
 

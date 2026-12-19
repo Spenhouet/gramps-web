@@ -333,3 +333,15 @@ export function setSectionRules(pills, sectionId, rules) {
 export function removePill(pills, index) {
   return pills.filter((_pill, i) => i !== index)
 }
+
+// "18 of 505": how many objects match the filters of how many there are, or
+// '' while either is unknown. `lang` is the app's language code.
+export function resultCountLabel(_, count, total, lang = 'en') {
+  if (!(count >= 0 && total >= 0)) {
+    return ''
+  }
+  const {format} = new Intl.NumberFormat(lang.replace('_', '-'))
+  return _('%(current)d of %(total)d')
+    .replace('%(current)d', format(count))
+    .replace('%(total)d', format(total))
+}

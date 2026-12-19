@@ -40,7 +40,7 @@ import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 
 import {apiVersionAtLeast, fireEvent, treeIsEmpty} from '../util.js'
 import {awaitTaskResponse} from '../taskResponse.js'
-import {tagFilter} from '../filterDefinitions.js'
+import {resultCountLabel, tagFilter} from '../filterDefinitions.js'
 import {fetchAllTags} from '../tags.js'
 
 // Deleting or editing more objects than this runs in a background task
@@ -148,6 +148,12 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
           cursor: pointer;
         }
 
+        .result-count {
+          font-size: 14px;
+          white-space: nowrap;
+          color: var(--md-sys-color-on-surface-variant);
+        }
+
         .column-picker-row {
           display: flex;
           align-items: center;
@@ -172,6 +178,10 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
       _rawData: {type: Array},
       _columns: {type: Array},
       _totalCount: {type: Number},
+      // the number of objects without filters, -1 while unknown
+      _unfilteredCount: {type: Number},
+      // whether the list shows the result of filters
+      _isFiltered: {type: Boolean},
       _page: {type: Number},
       _pages: {type: Number},
       _pageSize: {type: Number},
@@ -204,6 +214,8 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this._rawData = []
     this._columns = []
     this._totalCount = -1
+    this._unfilteredCount = -1
+    this._isFiltered = false
     this._page = 1
     this._pages = -1
     this._pageSize = 24
@@ -378,7 +390,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         ?errorGoql="${this.error}"
       >
         ${this.appState.permissions.canEdit ? this._renderSelectButton() : ''}
-        ${this._renderToolbarTrailing()}
+        ${this._renderResultCount()} ${this._renderToolbarTrailing()}
       </grampsjs-filters>
     `
   }
@@ -462,6 +474,23 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this._page = 1
     this._sort =
       value === '+' || value === '-' ? `${value}${key}` : `${direction}${value}`
+  }
+
+  // "18 of 505" while filters apply, with slot="count"
+  _renderResultCount() {
+    const label = this._isFiltered
+      ? resultCountLabel(
+          s => this._(s),
+          this._totalCount,
+          this._unfilteredCount,
+          this.appState.i18n.lang || 'en'
+        )
+      : ''
+    return label
+      ? html`<span slot="count" class="result-count" aria-live="polite"
+          >${label}</span
+        >`
+      : ''
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -1146,7 +1175,21 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
   }
 
   handleUpdateStaleData() {
+    this._unfilteredCount = -1
     this._fetchData()
+  }
+
+  // The number of objects without filters, from the total count of a
+  // request for one object. It stays until the database changes.
+  async _fetchUnfilteredCount() {
+    const objectsName = this._objectsName
+    const data = await this.appState.apiGet(
+      `/api/${objectsName}/?keys=handle&page=1&pagesize=1`
+    )
+    const count = Number(data?.total_count)
+    if ('data' in data && !Number.isNaN(count)) {
+      this._unfilteredCount = count
+    }
   }
 
   _fetchData() {
@@ -1156,7 +1199,16 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this.error = false
     const url = this._fullUrl
     this._oldUrl = url
+    // the URL carries the rules of the filters, see _filterQuery
+    const isFiltered = url.includes('&rules=')
+    if (isFiltered && this._unfilteredCount < 0) {
+      this._fetchUnfilteredCount()
+    }
     this.appState.apiGet(url).then(data => {
+      // a later request has replaced this one
+      if (url !== this._oldUrl) {
+        return
+      }
       this.loading = false
       if ('data' in data) {
         this._errorMessage = ''
@@ -1166,8 +1218,12 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
           ...this._formatRow(row, this),
           private: this._renderPrivacyCell(row.private),
         }))
-        this._totalCount = data.total_count
+        this._totalCount = Number(data.total_count)
         this._pages = Math.ceil(this._totalCount / this._pageSize)
+        this._isFiltered = isFiltered
+        if (!isFiltered) {
+          this._unfilteredCount = this._totalCount
+        }
       } else if ('error' in data) {
         this.error = true
         this._errorMessage = data.error
