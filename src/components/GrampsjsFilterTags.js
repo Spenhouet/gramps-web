@@ -24,6 +24,7 @@ export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
     }))
     return html`
       <grampsjs-filter-checkboxes
+        .appState="${this.appState}"
         .section="${{...this.section, entries}}"
         .rules="${this.rules}"
       ></grampsjs-filter-checkboxes>

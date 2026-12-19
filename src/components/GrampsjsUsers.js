@@ -27,6 +27,7 @@ import {canLinkInTree} from '../userPersonLink.js'
 import {userInitials} from '../userInitials.js'
 import {linkedProviderNames} from '../userSignIn.js'
 import {filterUsers, isPending, userFilterDefinitions} from '../userFilters.js'
+import {withCounts} from '../filterDefinitions.js'
 
 import './GrampsjsFilters.js'
 import './GrampsjsImg.js'
@@ -145,10 +146,24 @@ export class GrampsjsUsers extends GrampsjsAppStateMixin(LitElement) {
 
   // The users with a role; the pending ones have a list of their own
   get _filteredData() {
+    return this._filterUsers(this._localFilters)
+  }
+
+  _filterUsers(rules) {
     return filterUsers(
       this.data.filter(user => !isPending(user)),
-      this._localFilters,
+      rules,
       user => this._linkedPersonName(user)
+    )
+  }
+
+  // The role entries count the users
+  get _filterDefinitions() {
+    const countOf = rules => this._filterUsers(rules).length
+    return userFilterDefinitions(str => this._(str)).map(section =>
+      section.editor === 'checkboxes'
+        ? withCounts(section, this._localFilters, countOf)
+        : section
     )
   }
 
@@ -438,7 +453,7 @@ export class GrampsjsUsers extends GrampsjsAppStateMixin(LitElement) {
       <grampsjs-filters
         .appState="${this.appState}"
         nogoql
-        .definitions="${userFilterDefinitions(str => this._(str))}"
+        .definitions="${this._filterDefinitions}"
         @filters:changed="${e => {
           this._localFilters = e.detail.localFilters ?? []
         }}"

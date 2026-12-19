@@ -543,5 +543,11 @@
   "Send welcome e-mail": "Send welcome e-mail",
   "Welcome e-mail sent": "Welcome e-mail sent",
   "All users": "All users",
-  "This note is also attached to other objects. Your changes will show there too.": "This note is also attached to other objects. Your changes will show there too."
+  "This note is also attached to other objects. Your changes will show there too.": "This note is also attached to other objects. Your changes will show there too.",
+  "Between": "Between",
+  "Exact": "Exact",
+  "Last 7 days": "Last 7 days",
+  "Last 30 days": "Last 30 days",
+  "Older than 30 days": "Older than 30 days",
+  "Linked object": "Linked object"
 }

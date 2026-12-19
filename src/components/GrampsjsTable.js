@@ -318,6 +318,9 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
       linked: {type: Boolean},
       rowHrefs: {attribute: false},
       sortable: {type: Boolean},
+      // leaves out the sort control above the narrow table, for a view
+      // that offers the sort order elsewhere
+      noMobileSort: {type: Boolean, attribute: 'nomobilesort'},
       sort: {type: Number},
       descending: {type: Boolean},
       serverSort: {type: Boolean},
@@ -340,6 +343,7 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
     this.linked = false
     this.rowHrefs = []
     this.sortable = false
+    this.noMobileSort = false
     this.sort = -1
     this.descending = false
     this.serverSort = false
@@ -363,7 +367,10 @@ export class GrampsjsTable extends GrampsjsAppStateMixin(LitElement) {
   render() {
     return html`
       <div class="table-container">
-        ${this.data.length > 0 && this.sortable && !this._isWide
+        ${this.data.length > 0 &&
+        this.sortable &&
+        !this.noMobileSort &&
+        !this._isWide
           ? this._renderMobileSort()
           : ''}
         ${this.selectable && !this._isWide ? this._renderNarrowSelectAll() : ''}

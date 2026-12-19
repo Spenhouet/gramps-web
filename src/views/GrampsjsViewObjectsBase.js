@@ -9,6 +9,8 @@ import {
   mdiCheckboxMultipleOutline,
   mdiLock,
   mdiLockOpenVariantOutline,
+  mdiSortAscending,
+  mdiSortDescending,
 } from '@mdi/js'
 
 import '@material/web/fab/fab.js'
@@ -32,6 +34,7 @@ import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsPagination.js'
 import '../components/GrampsjsFilterChip.js'
 import '../components/GrampsjsFilters.js'
+import '../components/GrampsjsToolbarMenu.js'
 import '../components/GrampsjsGetStarted.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 
@@ -45,6 +48,9 @@ const BACKGROUND_THRESHOLD = 10
 
 // Batch actions that open a dialog to edit the selected objects
 const EDIT_ACTIONS = ['addTag', 'removeTag', 'privacy']
+
+// the sort order of a list until the user picks another
+const DEFAULT_SORT = '-change'
 
 /* Column showing the tags of a row, expects `tags` as a list of tag objects
 (from `extend=tag_list`) */
@@ -201,7 +207,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this._page = 1
     this._pages = -1
     this._pageSize = 24
-    this._sort = '-change'
+    this._sort = DEFAULT_SORT
     this._objectsName = ''
     this.altView = false
     this._oldUrl = ''
@@ -278,6 +284,11 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     return columns.filter(col => col.defaultVisible !== false)
   }
 
+  // the columns the sort menu offers
+  get _sortColumns() {
+    return this._visibleColumns
+  }
+
   get _tableBreakPoint() {
     return Math.min(960, Math.max(500, this._visibleColumns.length * 160))
   }
@@ -298,6 +309,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
             <grampsjs-table
               serverSort
               sortable
+              nomobilesort
               linked
               ?selectable="${this._selectionMode}"
               selectionKey="${this._selectionKey}"
@@ -396,6 +408,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
   // controls at the end of the toolbar, each with slot="trailing"
   _renderToolbarTrailing() {
     return html`
+      ${this._renderSortMenu()}
       <md-icon-button
         slot="trailing"
         title="${this._('Columns')}"
@@ -407,6 +420,48 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         <grampsjs-icon .path="${mdiCog}" height="22"></grampsjs-icon>
       </md-icon-button>
     `
+  }
+
+  // The sort order as a compact menu: the sortable columns on view, then
+  // the direction
+  _renderSortMenu() {
+    const columns = this._sortColumns.filter(col => col.sortKey)
+    if (columns.length === 0) {
+      return ''
+    }
+    const sortKey = this._sort ? this._sort.substring(1) : 'change'
+    const ascending = this._sort.startsWith('+')
+    const current = columns.find(col => col.sortKey === sortKey)
+    return html`<grampsjs-toolbar-menu
+      slot="trailing"
+      class="sort-menu"
+      .appState="${this.appState}"
+      icon="${ascending ? mdiSortAscending : mdiSortDescending}"
+      label="${current ? this._(current.name) : ''}"
+      heading="${this._('Sort by')}"
+      ?dot="${this._sort !== DEFAULT_SORT}"
+      .items="${[
+        ...columns.map(col => ({
+          value: col.sortKey,
+          label: this._(col.name),
+          selected: col.sortKey === sortKey,
+        })),
+        {divider: true},
+        {value: '+', label: this._('Ascending'), selected: ascending},
+        {value: '-', label: this._('Descending'), selected: !ascending},
+      ]}"
+      @toolbar-menu:select="${this._handleSortMenu}"
+    ></grampsjs-toolbar-menu>`
+  }
+
+  // A sort key from the menu keeps the direction, a direction the key
+  _handleSortMenu(e) {
+    const {value} = e.detail
+    const direction = this._sort.startsWith('+') ? '+' : '-'
+    const key = this._sort.substring(1) || 'change'
+    this._page = 1
+    this._sort =
+      value === '+' || value === '-' ? `${value}${key}` : `${direction}${value}`
   }
 
   // eslint-disable-next-line class-methods-use-this

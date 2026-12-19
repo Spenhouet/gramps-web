@@ -15,6 +15,11 @@ optional `pillLabel` for its pills, and an `editor` for its rules:
 
 A section with `local: true` filters the loaded list in the view. Its rules
 are never sent to the server, reported as `localFilters` next to `filters`.
+The entries of a 'checkboxes' section may carry a `count` of the matching
+objects, which the list shows next to them.
+
+The filter bar shows a chip for each section. A section with `more: true`
+is rarely used and offered in the bar's menu, until it has active rules.
 
 All builders take the translation function `_` and return translated labels.
 
@@ -84,6 +89,7 @@ export function objectTypeFilter(_) {
     id: 'IsReferencedByObjectType',
     label: _('Subject'),
     editor: 'objectType',
+    more: true,
     rule: 'IsReferencedByObjectType',
   }
 }
@@ -94,6 +100,7 @@ export function propertiesFilter(_, props) {
     id: 'properties',
     label: _('Properties'),
     editor: 'checkboxes',
+    more: true,
     entries: Object.entries(props).map(([name, label]) => ({
       label: _(label),
       rule: {name},
@@ -108,6 +115,7 @@ export function associationsFilter(_, props) {
     id: 'associations',
     label: _('Associations'),
     editor: 'checkboxes',
+    more: true,
     entries: Object.entries(props).map(([name, label]) => ({
       label: _(label)
         .replace(/<[^>]+>/, '')
@@ -123,7 +131,13 @@ export function privacyFilter(_, {rule, publicRule = ''}) {
   if (publicRule) {
     entries.push({label: _('Not private'), rule: {name: publicRule}})
   }
-  return {id: 'privacy', label: _('Privacy'), editor: 'checkboxes', entries}
+  return {
+    id: 'privacy',
+    label: _('Privacy'),
+    editor: 'checkboxes',
+    more: true,
+    entries,
+  }
 }
 
 export function rulesEqual(a, b) {
@@ -179,6 +193,42 @@ export function pillLabel(_, section, rule) {
   return section.editor === 'checkboxes' && !section.pillLabel
     ? summary
     : `${section.pillLabel ?? section.label}: ${summary}`
+}
+
+// The label of a section's chip in the filter bar: the section label, and
+// the values of its active rules after a colon
+export function chipLabel(_, section, rules) {
+  if (rules.length === 0) {
+    return section.label
+  }
+  const values = rules.map(rule => ruleSummary(_, section, rule))
+  return `${section.label}: ${values.join(', ')}`
+}
+
+// The sections of the filter bar: `chips` are shown as chips, i.e. the
+// sections with active rules and the ones without `more`, and `more` are
+// offered in the menu
+export function barSections(sections, pills) {
+  const isActive = section => pills.some(pill => pill.sectionId === section.id)
+  return {
+    chips: sections.filter(section => !section.more || isActive(section)),
+    more: sections.filter(section => section.more && !isActive(section)),
+  }
+}
+
+// The section with the `count` of each entry: the number of objects that
+// match the entry and the active `rules` of the other sections, from
+// `countOf(rules)`
+export function withCounts(section, rules, countOf) {
+  const isOwn = rule => section.entries.some(e => rulesEqual(e.rule, rule))
+  const others = rules.filter(rule => !isOwn(rule))
+  return {
+    ...section,
+    entries: section.entries.map(entry => ({
+      ...entry,
+      count: countOf([...others, entry.rule]),
+    })),
+  }
 }
 
 export function findSection(sections, sectionId) {

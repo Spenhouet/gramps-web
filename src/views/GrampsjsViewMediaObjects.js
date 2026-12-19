@@ -3,12 +3,7 @@ Medias list view
 */
 
 import {html, css, nothing} from 'lit'
-import {
-  mdiViewList,
-  mdiViewGrid,
-  mdiSortAscending,
-  mdiSortDescending,
-} from '@mdi/js'
+import {mdiViewList, mdiViewGrid} from '@mdi/js'
 import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
 import {
   fireEvent,
@@ -30,8 +25,7 @@ import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsTooltip.js'
 import '../components/GrampsjsTagChips.js'
 import './GrampsjsViewMediaLightbox.js'
-import '@material/web/select/filled-select'
-import '@material/web/select/select-option'
+import '../components/GrampsjsToolbarToggle.js'
 import '@material/web/iconbutton/icon-button.js'
 import '@material/web/checkbox/checkbox.js'
 
@@ -40,25 +34,6 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
     return [
       super.styles,
       css`
-        .view-switcher {
-          display: flex;
-          align-items: center;
-        }
-
-        .sort-control {
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-
-        .sort-control md-filled-select {
-          min-width: 180px;
-          --md-filled-select-text-field-container-color: transparent;
-          --md-filled-select-text-field-container-height: 40px;
-          --md-filled-select-text-field-top-space: 0px;
-          --md-filled-select-text-field-bottom-space: 0px;
-        }
-
         /* Gallery (grid) view */
 
         .gallery {
@@ -279,14 +254,7 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   }
 
   _renderToolbarTrailing() {
-    return html`
-      <div slot="trailing" class="sort-control">
-        ${this._renderSortControl()}
-      </div>
-      <div slot="trailing" class="view-switcher">
-        ${this._renderViewButton()}
-      </div>
-    `
+    return html`${this._renderSortMenu()} ${this._renderViewButton()}`
   }
 
   get filterDefinitions() {
@@ -424,54 +392,9 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
     `
   }
 
-  _renderSortControl() {
-    const sortKey = this._sort ? this._sort.substring(1) : 'change'
-    const isAscending = this._sort.startsWith('+')
-    return html`
-      <md-filled-select
-        aria-label="${this._('Sort by')}"
-        title="${this._('Sort by')}"
-        @change="${this._handleSortKeyChange}"
-      >
-        ${this._columns
-          .filter(col => col.sortKey)
-          .map(
-            col => html`
-              <md-select-option
-                value="${col.sortKey}"
-                ?selected="${sortKey === col.sortKey}"
-              >
-                ${this._(col.name)}
-              </md-select-option>
-            `
-          )}
-      </md-filled-select>
-      <md-icon-button
-        id="btn-sort-direction"
-        aria-label="${isAscending ? this._('Ascending') : this._('Descending')}"
-        @click="${this._toggleSortDirection}"
-      >
-        <grampsjs-icon
-          path="${isAscending ? mdiSortAscending : mdiSortDescending}"
-          height="24"
-        ></grampsjs-icon>
-      </md-icon-button>
-      <grampsjs-tooltip for="btn-sort-direction" .appState="${this.appState}">
-        ${isAscending ? this._('Ascending') : this._('Descending')}
-      </grampsjs-tooltip>
-    `
-  }
-
-  _handleSortKeyChange(e) {
-    this._page = 1
-    const direction = this._sort.startsWith('-') ? '-' : '+'
-    this._sort = `${direction}${e.target.value}`
-  }
-
-  _toggleSortDirection() {
-    this._page = 1
-    const direction = this._sort.startsWith('+') ? '-' : '+'
-    this._sort = `${direction}${this._sort.substring(1)}`
+  // the media sort by any column, also in the gallery
+  get _sortColumns() {
+    return this._columns
   }
 
   _renderTile(row, index) {
@@ -565,38 +488,17 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   }
 
   _renderViewButton() {
-    const activeColor = 'var(--grampsjs-color-icon-selected)'
-    const inactiveColor = 'var(--grampsjs-color-icon-default)'
-    return html`
-      <md-icon-button
-        id="btn-view-grid"
-        aria-label="${this._('Gallery view')}"
-        @click="${() => this._setGalleryView(true)}"
-      >
-        <grampsjs-icon
-          path="${mdiViewGrid}"
-          height="28"
-          color="${this._galleryView ? activeColor : inactiveColor}"
-        ></grampsjs-icon>
-      </md-icon-button>
-      <grampsjs-tooltip for="btn-view-grid" .appState="${this.appState}">
-        ${this._('Gallery view')}
-      </grampsjs-tooltip>
-      <md-icon-button
-        id="btn-view-list"
-        aria-label="${this._('List view')}"
-        @click="${() => this._setGalleryView(false)}"
-      >
-        <grampsjs-icon
-          path="${mdiViewList}"
-          height="28"
-          color="${!this._galleryView ? activeColor : inactiveColor}"
-        ></grampsjs-icon>
-      </md-icon-button>
-      <grampsjs-tooltip for="btn-view-list" .appState="${this.appState}">
-        ${this._('List view')}
-      </grampsjs-tooltip>
-    `
+    return html`<grampsjs-toolbar-toggle
+      slot="trailing"
+      .appState="${this.appState}"
+      .options="${[
+        {value: 'grid', label: 'Gallery view', icon: mdiViewGrid},
+        {value: 'list', label: 'List view', icon: mdiViewList},
+      ]}"
+      value="${this._galleryView ? 'grid' : 'list'}"
+      @toolbar-toggle:select="${e =>
+        this._setGalleryView(e.detail.value === 'grid')}"
+    ></grampsjs-toolbar-toggle>`
   }
 
   get canAdd() {
