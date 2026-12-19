@@ -1,6 +1,10 @@
 import {describe, it, expect, vi} from 'vitest'
 import {mdiLock} from '@mdi/js'
-import {GrampsjsViewMediaObjects} from '../../src/views/GrampsjsViewMediaObjects.js'
+import {
+  GrampsjsViewMediaObjects,
+  groupDataRequests,
+} from '../../src/views/GrampsjsViewMediaObjects.js'
+import {loadViewState} from '../../src/viewFilterState.js'
 import {GrampsjsViewMediaLightbox} from '../../src/views/GrampsjsViewMediaLightbox.js'
 
 const rowsOf = (...handles) => handles.map(handle => ({handle}))
@@ -280,5 +284,104 @@ describe('the privacy of media in the list', () => {
 
   it('shows no lock to users who cannot view private records', () => {
     expect(renderItem({...row, private: true}, false)).not.toContain(mdiLock)
+  })
+})
+
+describe('grouping the media', () => {
+  function makeGroupedView(rows, {lang = 'de', groupBy = 'source'} = {}) {
+    const view = makeView({rows, pages: 3})
+    view._groupBy = groupBy
+    view._groupData = {}
+    view._groupDataLang = ''
+    view._groupPending = new Set()
+    view._groupGeneration = 0
+    view._groupCache = null
+    view.appState = {i18n: {lang}, apiGet: vi.fn(() => new Promise(() => {}))}
+    return view
+  }
+
+  it('fetches the objects each grouping needs', () => {
+    expect(groupDataRequests('none', 'de')).toEqual({})
+    expect(Object.keys(groupDataRequests('source', 'de'))).toEqual([
+      'citations',
+      'events',
+      'places',
+    ])
+    expect(Object.keys(groupDataRequests('place', 'de'))).toEqual([
+      'citations',
+      'events',
+      'places',
+    ])
+    const person = groupDataRequests('person', 'de')
+    expect(Object.keys(person)).toEqual([
+      'citations',
+      'events',
+      'families',
+      'people',
+    ])
+    expect(person.events).toContain('locale=de')
+    expect(person.events).toContain('backlinks=true')
+  })
+
+  it('requests each object type once, and only once the language is known', () => {
+    const view = makeGroupedView(rowsOf('a'), {lang: ''})
+    view._loadGroupData()
+    expect(view.appState.apiGet).not.toHaveBeenCalled()
+    view.appState.i18n.lang = 'de'
+    view._loadGroupData()
+    view._loadGroupData()
+    expect(view.appState.apiGet).toHaveBeenCalledTimes(3)
+    view._groupBy = 'person'
+    view._loadGroupData()
+    // families and people; citations and events are pending already
+    expect(view.appState.apiGet).toHaveBeenCalledTimes(5)
+  })
+
+  it('fetches all media on one page with their backlinks', () => {
+    const view = makeGroupedView(rowsOf('a'))
+    Object.defineProperty(view, '_filterQuery', {value: '&rules=x'})
+    view._sort = '-change'
+    expect(view._fullUrl).toContain('backlinks=true')
+    expect(view._fullUrl).toContain('&sort=-change&rules=x')
+    expect(view._fullUrl).not.toContain('pagesize')
+  })
+
+  it('steps the lightbox through the groups without changing the page', () => {
+    const rows = [
+      {handle: 'a', backlinks: {}},
+      {handle: 'b', backlinks: {note: ['n']}},
+    ]
+    const view = makeGroupedView(rows)
+    view._groupData = {citations: [], events: [], places: []}
+    // the media linked elsewhere come before the unlinked ones
+    expect(view._lightboxRows.map(row => row.handle)).toEqual(['b', 'a'])
+    view._lightboxIndex = 1
+    view._handleLightboxRight(fromLightbox)
+    expect(view._lightboxIndex).toBe(1)
+    expect(view._page).toBe(1)
+    view._handleLightboxLeft(fromLightbox)
+    expect(view._lightboxIndex).toBe(0)
+  })
+
+  it('has no groups until their objects have loaded', () => {
+    const view = makeGroupedView(rowsOf('a'))
+    expect(view._groupView).toBe(null)
+    expect(view._lightboxRows).toEqual([])
+  })
+
+  it('remembers the grouping of the tree', () => {
+    localStorage.clear()
+    const view = makeGroupedView(rowsOf('a'), {groupBy: 'none'})
+    view._objectsName = 'media'
+    view._groupStateLoaded = true
+    view._groupBy = 'place'
+    view.willUpdate(new Map([['_groupBy', 'none']]))
+    expect(loadViewState('media').group).toBe('place')
+
+    const next = makeGroupedView(rowsOf('a'), {groupBy: 'none'})
+    next._objectsName = 'media'
+    next._groupStateLoaded = false
+    next.willUpdate(new Map())
+    expect(next._groupBy).toBe('place')
   })
 })

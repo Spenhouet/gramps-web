@@ -549,5 +549,21 @@
   "Last 7 days": "Last 7 days",
   "Last 30 days": "Last 30 days",
   "Older than 30 days": "Older than 30 days",
-  "Linked object": "Linked object"
+  "Linked object": "Linked object",
+  "Group by": "Group by",
+  "%s media": "%s media",
+  "%s cited event": "%s cited event",
+  "%s cited events": "%s cited events",
+  "%s source": "%s source",
+  "%s sources": "%s sources",
+  "Show all %s": "Show all %s",
+  "Jump to": "Jump to",
+  "Expand group": "Expand group",
+  "Collapse group": "Collapse group",
+  "Photos of people": "Photos of people",
+  "Linked directly to people": "Linked directly to people",
+  "Without source": "Without source",
+  "Without person": "Without person",
+  "Without place": "Without place",
+  "Not linked": "Not linked"
 }
