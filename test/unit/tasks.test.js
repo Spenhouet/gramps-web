@@ -320,11 +320,15 @@ describe('GrampsjsTasks', () => {
     expect(el._selectedHandles).toEqual(['c'])
   })
 
-  it('marks the sort control with an icon', async () => {
+  it('offers the sort orders in a compact menu', async () => {
     const el = await mount({data})
-    expect(
-      $(el, '.sort-control grampsjs-icon[slot="leading-icon"]')
-    ).not.toBeNull()
+    const menu = $(el, 'grampsjs-toolbar-menu.sort-menu')
+    expect(menu.label).toBe('Status')
+    expect(menu.items.find(item => item.selected).value).toBe('status')
+    menu.dispatchEvent(
+      new CustomEvent('toolbar-menu:select', {detail: {value: 'title'}})
+    )
+    expect(el._sortKey).toBe('title')
   })
 
   it('says so when the filters leave no tasks', async () => {

@@ -26,8 +26,8 @@ import '@material/web/menu/menu-item'
 
 import './GrampsjsFilterBuilder.js'
 import './GrampsjsFilterCheckboxes.js'
-import './GrampsjsFilterChip.js'
 import './GrampsjsFilterMime.js'
+import './GrampsjsFilterObject.js'
 import './GrampsjsFilterObjectType.js'
 import './GrampsjsFilterTags.js'
 import './GrampsjsFilterText.js'
@@ -798,8 +798,15 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
           .section="${section}"
           .rules="${rules}"
         ></grampsjs-filter-object-type>`
+      case 'object':
+        return html`<grampsjs-filter-object
+          .appState="${this.appState}"
+          .section="${section}"
+          .rules="${rules}"
+        ></grampsjs-filter-object>`
       case 'checkboxes':
         return html`<grampsjs-filter-checkboxes
+          .appState="${this.appState}"
           .section="${section}"
           .rules="${rules}"
         ></grampsjs-filter-checkboxes>`

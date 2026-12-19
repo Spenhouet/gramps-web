@@ -260,6 +260,8 @@ export function ruleSummary(_, section, rule) {
       return values[0]
     case 'objectType':
       return _(values[0])
+    case 'object':
+      return values[2] ?? ''
     case 'checkboxes':
       return section.entries.find(e => rulesEqual(e.rule, rule))?.label ?? ''
     default:

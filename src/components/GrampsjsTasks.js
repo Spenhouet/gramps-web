@@ -11,30 +11,40 @@ import '@material/web/iconbutton/icon-button'
 import '@material/web/button/outlined-button'
 import '@material/web/menu/menu'
 import '@material/web/menu/menu-item'
-import '@material/web/select/filled-select'
-import '@material/web/select/select-option'
 
 import './GrampsjsFilters.js'
+import './GrampsjsToolbarMenu.js'
 import './GrampsjsTagChips.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {fireEvent} from '../util.js'
-import {tagFilter, textFilter} from '../filterDefinitions.js'
+import {fireEvent, objectTypeToEndpoint} from '../util.js'
+import {
+  resultCountLabel,
+  tagFilter,
+  textFilter,
+  withCounts,
+} from '../filterDefinitions.js'
 import {
   PRIORITY_ICONS,
   TASK_PRIORITIES,
   TASK_SORT_ORDERS,
   TASK_STATUSES,
   filterTasks,
+  linkedObjectKey,
+  linkingHandles,
   priorityLabel,
   sortTasks,
   statusIcon,
   taskAttribute,
+  taskChangedFilter,
+  taskLinkedFilter,
   taskPriorityFilter,
   taskStatusFilter,
 } from '../taskConstants.js'
+
+const DEFAULT_SORT = 'status'
 
 class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -176,12 +186,10 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
           padding-right: 8px;
         }
 
-        .sort-control md-filled-select {
-          min-width: 180px;
-          --md-filled-select-text-field-container-color: transparent;
-          --md-filled-select-text-field-container-height: 40px;
-          --md-filled-select-text-field-top-space: 0px;
-          --md-filled-select-text-field-bottom-space: 0px;
+        .result-count {
+          font-size: 14px;
+          white-space: nowrap;
+          color: var(--md-sys-color-on-surface-variant);
         }
 
         .empty {
@@ -196,12 +204,19 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     return {
       data: {type: Array},
       loading: {type: Boolean},
+      // the number of tasks without filters, -1 while unknown
+      total: {type: Number},
+      // whether filters for the server apply to the loaded tasks
+      _hasServerFilters: {type: Boolean},
       _selectedHandles: {type: Array},
       _statusMenuTask: {type: Object},
       // rules of the status and priority filters
       _localFilters: {type: Array},
       // a key of TASK_SORT_ORDERS
       _sortKey: {type: String},
+      // what links to the objects of the linked object filter, by
+      // linkedObjectKey, see linkingHandles
+      _linked: {type: Object},
     }
   }
 
@@ -209,11 +224,14 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.data = []
     this.loading = false
+    this.total = -1
+    this._hasServerFilters = false
     this._selectedHandles = []
     // the task whose status icon opened the status menu
     this._statusMenuTask = null
     this._localFilters = []
-    this._sortKey = 'status'
+    this._linked = {}
+    this._sortKey = DEFAULT_SORT
     // the filtered and sorted tasks
     this._tasks = []
   }
@@ -225,12 +243,15 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   // Selected tasks that are no longer listed, e.g. after a filter change or
   // a reload, are deselected
   willUpdate(changed) {
-    if (['data', '_localFilters', '_sortKey'].some(prop => changed.has(prop))) {
+    if (changed.has('data') || changed.has('_localFilters')) {
+      this._fetchLinked(changed.has('data'))
+    }
+    const props = ['data', '_localFilters', '_sortKey', '_linked']
+    if (props.some(prop => changed.has(prop))) {
       this._tasks = sortTasks(
-        filterTasks(this.data, this._localFilters),
+        this._filterTasks(this._localFilters),
         this._sortKey,
-        // Intl needs `pt-BR` for the app's `pt_BR`
-        (this.appState?.i18n?.lang || 'en').replace('_', '-')
+        this._locale
       )
       const handles = this._tasks.map(task => task.handle)
       const selected = this._selectedHandles.filter(handle =>
@@ -242,13 +263,57 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  // Intl needs `pt-BR` for the app's `pt_BR`
+  get _locale() {
+    return (this.appState?.i18n?.lang || 'en').replace('_', '-')
+  }
+
+  _filterTasks(rules) {
+    return filterTasks(this.data, rules, {linked: this._linked})
+  }
+
+  // Loads what links to the objects of the linked object filter, with one
+  // request per object. A reload of the tasks reloads them too.
+  async _fetchLinked(reload = false) {
+    if (reload && Object.keys(this._linked).length > 0) {
+      this._linked = {}
+    }
+    const known = reload ? {} : this._linked
+    const missing = this._localFilters.filter(
+      rule => rule.name === 'LinkedObject' && !(linkedObjectKey(rule) in known)
+    )
+    if (missing.length === 0) {
+      return
+    }
+    const results = await Promise.all(
+      missing.map(rule => {
+        const [objectType, handle] = rule.values
+        return this.appState.apiGet(
+          `/api/${objectTypeToEndpoint[objectType]}/${handle}?backlinks=true&extend=citation_list&keys=backlinks,extended`
+        )
+      })
+    )
+    const fetched = Object.fromEntries(
+      missing.map((rule, i) => [
+        linkedObjectKey(rule),
+        linkingHandles(results[i]?.data),
+      ])
+    )
+    this._linked = {...this._linked, ...fetched}
+  }
+
+  // The status, priority and last change entries count the loaded tasks
   get _filterDefinitions() {
     const _ = s => this._(s)
+    const countOf = rules => this._filterTasks(rules).length
+    const selected = this._localFilters
     return [
       textFilter(_, {label: 'Title', rule: 'MatchesTitleSubstringOf'}),
-      taskStatusFilter(_),
-      taskPriorityFilter(_),
+      withCounts(taskStatusFilter(_), selected, countOf),
+      withCounts(taskPriorityFilter(_), selected, countOf),
       tagFilter(_),
+      withCounts(taskChangedFilter(_), selected, countOf),
+      taskLinkedFilter(_),
     ]
   }
 
@@ -260,7 +325,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         namespace="sources"
         @filters:changed="${this._handleFiltersChanged}"
       >
-        <div slot="trailing" class="sort-control">${this._renderSort()}</div>
+        ${this._renderResultCount()} ${this._renderSort()}
       </grampsjs-filters>
       ${this._canEdit ? this._renderBatchToolbar() : ''}
       ${this._tasks.length === 0 && !this.loading
@@ -273,37 +338,49 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderSort() {
-    return html`
-      <md-filled-select
-        aria-label="${this._('Sort by')}"
-        title="${this._('Sort by')}"
-        @change="${e => {
-          this._sortKey = e.target.value
-        }}"
-      >
-        <grampsjs-icon
-          slot="leading-icon"
-          path="${mdiSort}"
-          color="currentColor"
-        ></grampsjs-icon>
-        ${Object.entries(TASK_SORT_ORDERS).map(
-          ([key, {label}]) => html`
-            <md-select-option
-              value="${key}"
-              ?selected="${key === this._sortKey}"
-            >
-              ${this._(label)}
-            </md-select-option>
-          `
-        )}
-      </md-filled-select>
-    `
+    return html`<grampsjs-toolbar-menu
+      slot="trailing"
+      class="sort-menu"
+      .appState="${this.appState}"
+      icon="${mdiSort}"
+      label="${this._(TASK_SORT_ORDERS[this._sortKey]?.label ?? '')}"
+      heading="${this._('Sort by')}"
+      ?dot="${this._sortKey !== DEFAULT_SORT}"
+      .items="${Object.entries(TASK_SORT_ORDERS).map(([key, {label}]) => ({
+        value: key,
+        label: this._(label),
+        selected: key === this._sortKey,
+      }))}"
+      @toolbar-menu:select="${e => {
+        this._sortKey = e.detail.value
+      }}"
+    ></grampsjs-toolbar-menu>`
   }
 
   // The status and priority filters apply here; the event goes on to the
   // view, which loads the tasks for the other filters
   _handleFiltersChanged(e) {
     this._localFilters = e.detail.localFilters ?? []
+    this._hasServerFilters = (e.detail.filters ?? []).length > 0
+  }
+
+  // "18 of 505" while filters apply
+  _renderResultCount() {
+    const isFiltered = this._hasServerFilters || this._localFilters.length > 0
+    const label =
+      isFiltered && !this.loading
+        ? resultCountLabel(
+            s => this._(s),
+            this._tasks.length,
+            this.total,
+            this.appState?.i18n?.lang || 'en'
+          )
+        : ''
+    return label
+      ? html`<span slot="count" class="result-count" aria-live="polite"
+          >${label}</span
+        >`
+      : nothing
   }
 
   get _statusItems() {

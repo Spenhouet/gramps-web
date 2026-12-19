@@ -168,16 +168,106 @@ function ruleValues(rules, name) {
   return rules.filter(rule => rule.name === name).map(rule => rule.values[0])
 }
 
-// The tasks with any of the filtered statuses and any of the filtered
-// priorities
-export function filterTasks(tasks, rules) {
+// Filter section of the task list by the time of the last change. Its rules
+// are {name: 'ChangedWithin' | 'ChangedBefore', values: [days]}.
+export function taskChangedFilter(_) {
+  return {
+    id: 'taskChanged',
+    label: _('Last changed'),
+    editor: 'checkboxes',
+    local: true,
+    more: true,
+    entries: [
+      {label: _('Last 7 days'), rule: {name: 'ChangedWithin', values: ['7']}},
+      {
+        label: _('Last 30 days'),
+        rule: {name: 'ChangedWithin', values: ['30']},
+      },
+      {
+        label: _('Older than 30 days'),
+        rule: {name: 'ChangedBefore', values: ['30']},
+      },
+    ],
+  }
+}
+
+// The object types a task can be linked to
+export const TASK_LINK_TYPES = ['person', 'family', 'event', 'place']
+
+// Filter section of the task list by an object the task is linked to: a
+// note of the task links to it, or it cites the task. Its rule is
+// {name: 'LinkedObject', values: [objectType, handle, label]}.
+export function taskLinkedFilter(_) {
+  return {
+    id: 'taskLinked',
+    label: _('Linked object'),
+    editor: 'object',
+    objectTypes: TASK_LINK_TYPES,
+    rule: 'LinkedObject',
+    local: true,
+    more: true,
+  }
+}
+
+// The key of the object of a LinkedObject rule
+export function linkedObjectKey(rule) {
+  const [objectType, handle] = rule.values ?? []
+  return `${objectType}:${handle}`
+}
+
+// The handles of the notes and sources that link to an object, from the
+// object with its backlinks and extended citations
+export function linkingHandles(object) {
+  const notes = object?.backlinks?.note ?? []
+  const sources = (object?.extended?.citations ?? [])
+    .map(citation => citation?.source_handle)
+    .filter(Boolean)
+  return {notes, sources}
+}
+
+// Whether a task is one of `linking`, as from linkingHandles
+function isLinked(task, linking) {
+  if (!linking) {
+    return false
+  }
+  return (
+    linking.sources.includes(task.handle) ||
+    (task.note_list ?? []).some(handle => linking.notes.includes(handle))
+  )
+}
+
+const SECONDS_PER_DAY = 24 * 60 * 60
+
+function isChanged(task, rule, now) {
+  const age = now - (task.change ?? 0)
+  const seconds = Number(rule.values[0]) * SECONDS_PER_DAY
+  return rule.name === 'ChangedWithin' ? age <= seconds : age > seconds
+}
+
+// The tasks with any of the filtered statuses, any of the filtered
+// priorities, any of the filtered times of the last change and a link to
+// any of the filtered objects. `now` is in seconds, like a task's change;
+// `linked` holds what linkingHandles gives for each linkedObjectKey.
+export function filterTasks(
+  tasks,
+  rules,
+  {now = Date.now() / 1000, linked = {}} = {}
+) {
   const statuses = ruleValues(rules, 'Status')
   const priorities = ruleValues(rules, 'Priority')
+  const changed = rules.filter(rule =>
+    ['ChangedWithin', 'ChangedBefore'].includes(rule.name)
+  )
+  const links = rules.filter(rule => rule.name === 'LinkedObject')
   return tasks.filter(
     task =>
       (statuses.length === 0 ||
         statuses.includes(taskAttribute(task, 'Status'))) &&
       (priorities.length === 0 ||
-        priorities.includes(priorityLabel(taskAttribute(task, 'Priority'))))
+        priorities.includes(priorityLabel(taskAttribute(task, 'Priority')))) &&
+      (changed.length === 0 ||
+        changed.some(rule => isChanged(task, rule, now))) &&
+      (links.length === 0 ||
+        links.some(rule => isLinked(task, linked[linkedObjectKey(rule)])))
   )
 }
