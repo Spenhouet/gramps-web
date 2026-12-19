@@ -46,6 +46,13 @@ describe('view filter state', () => {
     })
   })
 
+  it('stores the selected saved view, with "All" as no view', () => {
+    saveViewState('tasks', {pills: [donePill], view: 'v1'})
+    expect(loadViewState('tasks')).toEqual({pills: [donePill], view: 'v1'})
+    saveViewState('tasks', {view: ''})
+    expect(loadViewState('tasks')).toEqual({pills: [donePill]})
+  })
+
   it('removes empty parts and keeps the others', () => {
     saveViewState('people', {pills: [titlePill], tree: {}, sort: '+name'})
     saveViewState('people', {pills: [], tree: null})

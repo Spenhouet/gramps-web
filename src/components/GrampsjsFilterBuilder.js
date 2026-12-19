@@ -6,9 +6,12 @@ A dialog editing a tree of groups and conditions (see filterBuilder.js).
 Apply fires `filter-builder:apply` with the edited tree.
 
 Filters can be saved on this device (see savedFilters.js) and opened again
-in the builder. Opening one never applies it: conditions with a rule
-missing from the catalogue or an object that doesn't exist are marked and
-keep Apply disabled.
+in the builder, as can the custom filters of the tree (see sharedViews.js),
+which only the views of the list delete. A saved filter is a view of the
+list too, and moves to the tree's custom filters if this user may edit them.
+Opening one never applies it: conditions with a rule missing from the
+catalogue or an object that doesn't exist are marked and keep Apply
+disabled.
 */
 
 import {LitElement, css, html, nothing} from 'lit'
@@ -66,6 +69,7 @@ import {
   loadSavedFilters,
   saveFilter,
 } from '../savedFilters.js'
+import {cachedFilters} from '../sharedViews.js'
 import './GrampsjsFilterParam.js'
 import './GrampsjsIcon.js'
 import {fetchAllTags} from '../tags.js'
@@ -469,7 +473,7 @@ export class GrampsjsFilterBuilder extends GrampsjsAppStateMixin(LitElement) {
         ${this._renderBackButton()}
         <span class="panel-title">${this._('Saved filters')}</span>
       </div>
-      <p class="hint">${this._('Saved on this device')}</p>
+      <p class="hint">${this._('Saved filters and views of this list')}</p>
       <md-list>
         ${this._savedFilters.map(
           filter => html`
@@ -480,12 +484,14 @@ export class GrampsjsFilterBuilder extends GrampsjsAppStateMixin(LitElement) {
               >
                 <div slot="headline">${filter.name}</div>
               </md-list-item>
-              <md-icon-button
-                aria-label="${this._('Delete')}"
-                @click="${() => this._deleteSaved(filter)}"
-              >
-                <grampsjs-icon path="${mdiDelete}"></grampsjs-icon>
-              </md-icon-button>
+              ${filter.shared
+                ? nothing
+                : html`<md-icon-button
+                    aria-label="${this._('Delete')}"
+                    @click="${() => this._deleteSaved(filter)}"
+                  >
+                    <grampsjs-icon path="${mdiDelete}"></grampsjs-icon>
+                  </md-icon-button>`}
             </div>
           `
         )}
@@ -500,7 +506,9 @@ export class GrampsjsFilterBuilder extends GrampsjsAppStateMixin(LitElement) {
         <md-outlined-text-field
           id="save-name"
           label="${this._('Name')}"
-          supporting-text="${this._('Saved on this device')}"
+          supporting-text="${this.appState?.permissions?.canEditCustomFilter
+            ? this._('Visible to all users of this tree.')
+            : this._('Saved in this browser only.')}"
           .value="${this._saveName}"
           @input="${e => {
             this._saveName = e.target.value
@@ -877,9 +885,19 @@ export class GrampsjsFilterBuilder extends GrampsjsAppStateMixin(LitElement) {
 
   // the saved filters of the namespace that the builder can open
   _loadSavedFilters() {
-    this._savedFilters = loadSavedFilters(this.namespace).filter(
-      filter => rulesToTree(filter.rules) !== null
-    )
+    const shared = cachedFilters(this.namespace).map(filter => ({
+      id: `shared:${filter.name}`,
+      name: filter.name,
+      rules: {
+        function: filter.function ?? 'and',
+        invert: filter.invert === true,
+        rules: filter.rules ?? [],
+      },
+      shared: true,
+    }))
+    this._savedFilters = [...loadSavedFilters(this.namespace), ...shared]
+      .filter(filter => rulesToTree(filter.rules) !== null)
+      .sort((a, b) => a.name.localeCompare(b.name))
   }
 
   _closePanel() {
@@ -943,6 +961,7 @@ export class GrampsjsFilterBuilder extends GrampsjsAppStateMixin(LitElement) {
     this._savedName = name
     this._loadSavedFilters()
     this._panel = ''
+    fireEvent(this, 'filter-builder:saved')
   }
 }
 

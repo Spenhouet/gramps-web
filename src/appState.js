@@ -301,6 +301,7 @@ export function getInitialAppState() {
       canEditTree: false,
       canManageBackups: false,
       canViewOtherTree: false,
+      canEditCustomFilter: false,
     },
     i18n: {
       strings: {},
@@ -441,6 +442,9 @@ export function appStateUpdatePermissions(appState) {
     // Granted to server Administrators only, not Owners - used to gate
     // server-wide actions like creating a new tree.
     canViewOtherTree: rawPermissions.includes('ViewOtherTree'),
+    // editors and above change the custom filters, which hold the views
+    // shared by the tree
+    canEditCustomFilter: rawPermissions.includes('EditCustomFilter'),
   }
   // Return the same object reference if permissions haven't changed,
   // to avoid triggering unnecessary re-renders (which would reset open dialogs).

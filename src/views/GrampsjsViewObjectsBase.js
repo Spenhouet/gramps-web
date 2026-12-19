@@ -187,6 +187,8 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
       _pages: {type: Number},
       _pageSize: {type: Number},
       _sort: {type: String},
+      // counts the objects of the saved views, see GrampsjsFilters.js
+      _viewCounter: {attribute: false},
       _objectsName: {type: String},
       altView: {type: Boolean},
       _oldUrl: {type: String},
@@ -221,6 +223,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this._pages = -1
     this._pageSize = 24
     this._sort = DEFAULT_SORT
+    this._viewCounter = this._newViewCounter()
     this._objectsName = ''
     this.altView = false
     this._oldUrl = ''
@@ -391,9 +394,12 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         .definitions="${this.filterDefinitions}"
         namespace="${this.filterNamespace}"
         storagekey="${this._objectsName}"
+        savedviews
+        viewsmenu
         urlsync
         .sort="${this._sort}"
         defaultsort="${DEFAULT_SORT}"
+        .viewCounter="${this._viewCounter}"
         ?errorGoql="${this.error}"
       >
         ${this.appState.permissions.canEdit ? this._renderSelectButton() : ''}
@@ -1211,6 +1217,27 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
   handleUpdateStaleData() {
     this._unfilteredCount = -1
     this._fetchData()
+    this._viewCounter = this._newViewCounter()
+  }
+
+  // Counts the objects of a saved view with a request for one object, whose
+  // response has the total. Lists have no local filters, so a view with
+  // them is not counted.
+  _newViewCounter() {
+    return async ({filters, localFilters}) => {
+      if (localFilters.length > 0 || !this._objectsName) {
+        return null
+      }
+      const query =
+        filters.length === 0
+          ? ''
+          : `&rules=${encodeURIComponent(JSON.stringify({rules: filters}))}`
+      const data = await this.appState.apiGet(
+        `/api/${this._objectsName}/?keys=handle&page=1&pagesize=1${query}`
+      )
+      const count = Number.parseInt(data?.total_count, 10)
+      return Number.isNaN(count) ? null : count
+    }
   }
 
   // The number of objects without filters, from the total count of a

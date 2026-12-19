@@ -2,12 +2,19 @@
 The filter bar of a list: a chip for each section of the filters, which
 opens the section's editor in a popover, and a menu with the rarely used
 sections, the GOQL expression, the condition builder and the saved filters.
+With `savedviews`, the saved filters of the list show as views instead:
+tabs above the bar, or with `viewsmenu`, e.g. on a page that has tabs
+already, a "View" menu at the start of the bar (see GrampsjsSavedViews.js).
+A view keeps the filters, the list's sort order and its layout. Users who
+may edit the tree's custom filters keep the views there, shared with all
+users of the tree; the others keep theirs in this browser (see
+sharedViews.js and savedFilters.js).
 
-With `urlsync`, the filters and the list's `sort` are also kept in the
-query string of the page's URL (see filterUrl.js). A URL with filter
-parameters wins over the stored filters. Changes of the filters replace
-the URL, so that "back" leaves the list instead of undoing them one by
-one.
+With `urlsync`, the filters, the selected view and the list's `sort` are
+also kept in the query string of the page's URL (see filterUrl.js). A URL
+with filter parameters wins over the stored filters. Changes of the filters
+replace the URL, so that "back" leaves the list instead of undoing them one
+by one, while switching views adds an entry to the browser history.
 */
 
 import {LitElement, css, html, nothing} from 'lit'
@@ -42,6 +49,7 @@ import './GrampsjsFilterYears.js'
 import './GrampsjsGoqlInput.js'
 import './GrampsjsHelpButton.js'
 import './GrampsjsIcon.js'
+import './GrampsjsSavedViews.js'
 import {renderIconSvg} from '../icons.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent, clickKeyHandler} from '../util.js'
@@ -59,10 +67,41 @@ import {
 import {
   pillsToTree,
   rulesToTree,
+  serializeNode,
   treeToFilters,
   treeToPills,
 } from '../filterBuilder.js'
-import {loadSavedFilters} from '../savedFilters.js'
+import {
+  deleteSavedFilter,
+  loadSavedFilters,
+  newId,
+  renameSavedFilter,
+  saveView,
+  saveViewOrder,
+} from '../savedFilters.js'
+import {
+  ALL_VIEW_ID,
+  findView,
+  moveView,
+  sortViews,
+  viewFilters,
+  viewLayout,
+  viewSort,
+  viewStatus,
+} from '../savedViews.js'
+import {
+  cacheFilters,
+  cachedFilters,
+  createFilter,
+  customFilterToView,
+  deleteFilter,
+  fetchFilters,
+  filterNames,
+  orderedCustomFilter,
+  uniqueName,
+  updateFilter,
+  viewToCustomFilter,
+} from '../sharedViews.js'
 import {
   decodeFilterParams,
   encodeFilterParams,
@@ -172,8 +211,12 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
           position: relative;
         }
 
-        /* Filters on the left, controls on the right of the first
-           row. When one line does not fit, the controls turn compact
+        grampsjs-saved-views:not([menu]) {
+          margin-bottom: 12px;
+        }
+
+        /* Views and filters on the left, controls on the right of the
+           first row. When one line does not fit, the controls turn compact
            (host attribute "compact"). If that is not enough, the filters
            that do not fit next to the controls move to the next rows
            (CSS order 2, set by _layoutBar), across the full width. */
@@ -210,6 +253,12 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
           display: none;
         }
 
+        /* a box of its own, to be measured and ordered */
+        .filters > grampsjs-saved-views {
+          display: block;
+        }
+
+        .filters > grampsjs-saved-views,
         .bar > *,
         ::slotted(*) {
           flex-shrink: 0;
@@ -387,6 +436,13 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       _openId: {type: String},
       _popoverStyle: {type: Object},
       _savedFilters: {type: Array},
+      // shows the saved filters of the list as views above the bar; needs
+      // `storageKey`
+      savedViews: {type: Boolean, attribute: 'savedviews'},
+      // counts the objects of a view's filters: a function of
+      // `{filters, localFilters}` that returns the number, a promise of it,
+      // or null if unknown. A new function counts the views again.
+      viewCounter: {attribute: false},
       // keeps the filters in the URL, see above
       urlSync: {type: Boolean, attribute: 'urlsync'},
       // the sort order of the list, kept in the URL with `urlsync`; the
@@ -394,6 +450,23 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       sort: {type: String},
       // the sort order the URL leaves out
       defaultSort: {type: String, attribute: 'defaultsort'},
+      // shows the views as a menu at the start of the bar, see above
+      viewsMenu: {type: Boolean, attribute: 'viewsmenu'},
+      // the layout of the list, e.g. 'board', which views keep; the list
+      // gets the layout of a selected view
+      layout: {type: String},
+      defaultLayout: {type: String, attribute: 'defaultlayout'},
+      // Gramps rules the list always applies, which the custom filter of a
+      // shared view holds too, e.g. the ToDo tag of the tasks
+      grampsBaseRules: {attribute: false},
+      _views: {type: Array},
+      // the custom filters of the namespace, which hold the shared views
+      _sharedFilters: {type: Array},
+      // whether the server refused to store views, e.g. in a multi-tree setup
+      _shareBlocked: {type: Boolean},
+      // the id of the selected view, ALL_VIEW_ID for "All"
+      _viewId: {type: String},
+      _viewCounts: {type: Object},
     }
   }
 
@@ -414,13 +487,42 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._anchor = null
     this._popoverStyle = {}
     this._savedFilters = []
+    this.savedViews = false
+    this.viewCounter = null
+    this._views = []
+    this._viewId = ALL_VIEW_ID
+    this._viewCounts = {}
     this.urlSync = false
     this.sort = ''
     this.defaultSort = ''
+    this.viewsMenu = false
+    this.layout = ''
+    this.defaultLayout = ''
+    this.grampsBaseRules = []
+    this._sharedFilters = []
+    this._shareBlocked = false
+    // the view of the URL or the stored state that only the server may know
+    this._pendingViewId = ''
+    // what the views were last loaded from the server for
+    this._syncedFor = ''
+    this._syncRequest = null
+    // whether views of this browser are being moved to the server
+    this._moving = false
     // the path of the page whose URL holds the filters, set with `urlsync`
     this._urlPage = ''
     // the sort order of the URL, reported with the restored filters
     this._restoreSort = ''
+    // the latest counting of the views, to drop results of earlier ones
+    this._countRequest = null
+    // the counts of the current counter by filters, so that unchanged
+    // views are not counted again
+    this._countCache = new Map()
+    this._countCacheFor = null
+    // the custom filters being written, by name, which a sync keeps
+    this._writing = new Map()
+    // the server keeps all custom filters in one file, so writes that
+    // overlap can undo each other: they wait for each other here
+    this._writeQueue = Promise.resolve()
     // the section to open once the menu has closed
     this._pendingId = ''
     this._handleOutsidePointer = this._handleOutsidePointer.bind(this)
@@ -453,9 +555,17 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     }
     this._storageKey = value ?? ''
     if (this._storageKey) {
-      const {pills = [], tree = null} = loadViewState(this._storageKey)
+      const {
+        pills = [],
+        tree = null,
+        view = ALL_VIEW_ID,
+      } = loadViewState(this._storageKey)
       this._pills = pills
       this._tree = tree
+      this._sharedFilters = this.namespace ? cachedFilters(this.namespace) : []
+      this._views = this._collectViews()
+      this._viewId = findView(this._views, view) ? view : ALL_VIEW_ID
+      this._pendingViewId = this._viewId === ALL_VIEW_ID ? view : ''
       // the static attribute is there before the bindings are set
       if (this.urlSync || this.hasAttribute('urlsync')) {
         this._restoreFromUrl()
@@ -519,6 +629,7 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       root.querySelector(`slot[name="${name}"]`)?.assignedElements() ?? []
     return {
       filters: [
+        ...root.querySelectorAll('.filters > grampsjs-saved-views'),
         ...assigned('leading'),
         ...root.querySelectorAll('.bar > :not(md-menu)'),
         ...assigned('count'),
@@ -613,8 +724,10 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
   render() {
     const {chips, more} = barSections(this._barSections, this._pills)
     return html`
+      ${this.viewsMenu ? nothing : this._renderSavedViews()}
       <div class="filtermenu">
         <div class="filters">
+          ${this.viewsMenu ? this._renderSavedViews() : nothing}
           <slot name="leading" @slotchange="${this._observeBar}"></slot>
           <div class="bar" role="group" aria-label="${this._('Filter')}">
             ${chips.map(section => this._renderChip(section))}
@@ -647,9 +760,52 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
             .appState="${this.appState}"
             namespace="${this.namespace}"
             @filter-builder:apply="${this._handleBuilderApply}"
+            @filter-builder:saved="${this._handleBuilderSaved}"
           ></grampsjs-filter-builder>`
         : nothing}
     `
+  }
+
+  get _showsViews() {
+    return this.savedViews && this._storageKey !== ''
+  }
+
+  // The views, with the button that saves the current filters, sort order
+  // and layout as a new view, also before there are views or filters
+  _renderSavedViews() {
+    if (!this._showsViews) {
+      return nothing
+    }
+    const {selectedId, modified} = viewStatus(
+      this._views,
+      this._viewId,
+      {pills: this._pills, tree: this._tree},
+      this._serverSections,
+      {
+        sort: this.sort,
+        defaultSort: this.defaultSort,
+        layout: this.layout,
+        defaultLayout: this.defaultLayout,
+      }
+    )
+    return html`<grampsjs-saved-views
+      .appState="${this.appState}"
+      .views="${this._views}"
+      .counts="${this._viewCounts}"
+      .takenNames="${this._takenNames}"
+      selectedId="${selectedId}"
+      ?modified="${modified}"
+      ?menu="${this.viewsMenu}"
+      ?shared="${this._canShare}"
+      ?reorderable="${!this._views.some(view => view.readonly)}"
+      @saved-views:select="${e => this._selectView(e.detail.id)}"
+      @saved-views:reset="${() => this._selectView(this._viewId)}"
+      @saved-views:save-as="${e => this._saveView(e.detail.name)}"
+      @saved-views:update="${e => this._saveView('', e.detail.id)}"
+      @saved-views:move="${e => this._moveView(e.detail.id, e.detail.index)}"
+      @saved-views:rename="${this._handleRenameView}"
+      @saved-views:delete="${this._handleDeleteView}"
+    ></grampsjs-saved-views>`
   }
 
   _renderChip(section) {
@@ -786,7 +942,7 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
                 ></grampsjs-icon>
                 <div slot="headline">${this._('Advanced filter')}</div>
               </md-menu-item>
-              ${this._savedFilters.length > 0
+              ${this._savedFilters.length > 0 && !this._showsViews
                 ? html`<md-divider></md-divider>
                     <div class="menu-heading">${this._('Saved filters')}</div>
                     ${this._savedFilters.map(
@@ -1077,6 +1233,10 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _applySavedFilter(filter) {
+    if (this._showsViews) {
+      this._selectView(filter.id)
+      return
+    }
     const tree = rulesToTree(filter.rules)
     if (tree !== null) {
       this._handleBuilderApply({detail: {tree}})
@@ -1135,7 +1295,18 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     const localPills = this._pills.filter(pill => this._isLocal(pill))
     this._pills = [...(pills ?? []), ...localPills]
     this._tree = pills === null ? tree : null
+    // the builder may have saved a filter, which is a view too
+    this._loadViews()
     this._fireFiltersChanged()
+  }
+
+  // A filter saved in the builder is a view, which moves to the server
+  _handleBuilderSaved() {
+    if (this._showsViews && this.appState?.apiGet) {
+      this._syncViews()
+    } else {
+      this._loadViews()
+    }
   }
 
   _clearTree() {
@@ -1181,15 +1352,28 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._goqlErrorHidden = true
   }
 
-  // Every failed request shows the error again. The URL gets a new sort
-  // order.
+  // Every failed request shows the error again. A new counter or new views
+  // are counted.
   willUpdate(changed) {
     super.willUpdate(changed)
     if (changed.has('errorGoql') && this.errorGoql) {
       this._goqlErrorHidden = false
     }
+    if (
+      this._showsViews &&
+      (changed.has('viewCounter') || changed.has('_views'))
+    ) {
+      this._countViews()
+    }
     if (changed.has('sort') && this.hasUpdated) {
       this._writeUrl()
+    }
+    if (this._showsViews && this.namespace && this.appState?.apiGet) {
+      const key = `${this._storageKey}|${this.namespace}|${this._canShare}`
+      if (key !== this._syncedFor) {
+        this._syncedFor = key
+        this._syncViews()
+      }
     }
   }
 
@@ -1202,19 +1386,25 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._fireFiltersChanged()
   }
 
-  _fireFiltersChanged({sort = ''} = {}) {
-    this._writeUrl()
+  _fireFiltersChanged({push = false, sort = '', layout = ''} = {}) {
+    this._writeUrl(push)
     if (this._storageKey) {
-      saveViewState(this._storageKey, {pills: this._pills, tree: this._tree})
+      saveViewState(this._storageKey, {
+        pills: this._pills,
+        tree: this._tree,
+        view: this._viewId,
+      })
     }
     fireEvent(this, 'filters:changed', {
       filters: this.filters,
       localFilters: this.localFilters,
       ...(sort ? {sort} : {}),
+      ...(layout ? {layout} : {}),
     })
   }
 
-  // The filters of the URL, with the pills of known sections only
+  // The filters of the URL, with the pills of known sections only and the
+  // view if it exists on this device
   _urlFilters() {
     const url = decodeFilterParams(window.location.search)
     return {
@@ -1222,6 +1412,7 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       pills: url.pills.filter(pill =>
         findSection(this._sections, pill.sectionId)
       ),
+      view: findView(this._views, url.view) ? url.view : ALL_VIEW_ID,
     }
   }
 
@@ -1234,8 +1425,17 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     }
     this._pills = url.pills
     this._tree = url.tree
+    this._viewId = url.view
+    this._pendingViewId =
+      url.view === ALL_VIEW_ID
+        ? decodeFilterParams(window.location.search).view
+        : ''
     this._restoreSort = url.sort
-    saveViewState(this._storageKey, {pills: this._pills, tree: this._tree})
+    saveViewState(this._storageKey, {
+      pills: this._pills,
+      tree: this._tree,
+      view: this._viewId,
+    })
   }
 
   // Back and forward to another entry of the list apply its filters. An
@@ -1248,6 +1448,7 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     const sort = url.sort || this.defaultSort
     if (
       sameFilters(url, {pills: this._pills, tree: this._tree}) &&
+      url.view === this._viewId &&
       (!sort || sort === this.sort)
     ) {
       return
@@ -1255,18 +1456,25 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._closePopover(false, {focus: false})
     this._pills = url.pills
     this._tree = url.tree
+    this._viewId = url.view
     this._clearGoqlForm()
     this._hideGoqlError()
     this._fireFiltersChanged({sort})
   }
 
-  // Puts the filters into the URL of the page, while it is shown
-  _writeUrl() {
+  // Puts the filters into the URL of the page, while it is shown. With
+  // `push`, as a new entry of the browser history.
+  _writeUrl(push = false) {
     if (!this._urlPage || window.location.pathname !== this._urlPage) {
       return
     }
     const params = encodeFilterParams(
-      {pills: this._pills, tree: this._tree, sort: this.sort},
+      {
+        pills: this._pills,
+        tree: this._tree,
+        view: this._viewId,
+        sort: this.sort,
+      },
       {defaultSort: this.defaultSort}
     )
     const {pathname, search, hash} = window.location
@@ -1275,13 +1483,493 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       return
     }
     const url = `${pathname}${newSearch}${hash}`
-    window.history.replaceState(window.history.state, '', url)
+    if (push) {
+      window.history.pushState({}, '', url)
+    } else {
+      window.history.replaceState(window.history.state, '', url)
+    }
   }
 
   // Puts the filters into the URL again, e.g. once the list is shown again
   // after a link to it, which has no filter parameters
   syncUrl() {
     this._writeUrl()
+  }
+
+  // the active filters as a view to save, with the server rules for the
+  // condition builder and the sort order and layout unless default
+  get _viewPayload() {
+    const serverPills = this._pills.filter(pill => !this._isLocal(pill))
+    return {
+      pills: this._pills,
+      tree: this._tree,
+      rules: serializeNode(this._tree ?? pillsToTree(serverPills)),
+      sort: this.sort && this.sort !== this.defaultSort ? this.sort : '',
+      layout:
+        this.layout && this.layout !== this.defaultLayout ? this.layout : '',
+    }
+  }
+
+  // whether views are saved on the server, for all users of the tree
+  get _canShare() {
+    return (
+      this.appState?.permissions?.canEditCustomFilter === true &&
+      !this._shareBlocked
+    )
+  }
+
+  // The views of the list: the shared ones, which only users who may edit
+  // the custom filters change, and the ones saved in this browser
+  _collectViews() {
+    const options = {list: this._storageKey, namespace: this.namespace}
+    const readonly = !this._canShare
+    const shared = this.namespace
+      ? this._sharedFilters
+          .map(filter => customFilterToView(filter, options))
+          .filter(view => view !== null)
+          .map(view => ({
+            ...view,
+            shared: true,
+            ...(readonly ? {readonly} : {}),
+          }))
+      : []
+    const local = loadSavedFilters(this._storageKey)
+    return sortViews([...shared, ...local])
+  }
+
+  // the names of the custom filters of other lists of the namespace, e.g.
+  // of the sources for the tasks, which a new shared view can't take
+  get _takenNames() {
+    if (!this._canShare) {
+      return []
+    }
+    const options = {list: this._storageKey, namespace: this.namespace}
+    return filterNames(
+      this._sharedFilters.filter(f => customFilterToView(f, options) === null)
+    )
+  }
+
+  _customFilter(view) {
+    return viewToCustomFilter(view, {
+      list: this._storageKey,
+      namespace: this.namespace,
+      sections: this._sections,
+      baseRules: this.grampsBaseRules ?? [],
+    })
+  }
+
+  _setSharedFilters(filters) {
+    this._sharedFilters = filters
+    cacheFilters(this.namespace, filters)
+    this._loadViews()
+  }
+
+  // Loads the shared views and moves the views saved in this browser to the
+  // server, if this user may save them there
+  async _syncViews() {
+    // the latest sync wins, e.g. once the permissions are known
+    const request = {}
+    this._syncRequest = request
+    const filters = await fetchFilters(this.appState, this.namespace)
+    if (this._syncRequest !== request) {
+      return
+    }
+    if (filters !== null) {
+      // a write still on its way wins over the list the server sent
+      this._sharedFilters = [
+        ...filters.filter(f => !this._writing.has(f.name)),
+        ...this._writing.values(),
+      ]
+      if (this._canShare && !this._moving) {
+        this._moving = true
+        try {
+          await this._moveLocalViews()
+        } finally {
+          this._moving = false
+        }
+        if (this._syncRequest !== request) {
+          return
+        }
+      }
+    }
+    this._loadViews()
+    // a view of the URL or the stored state that the cache didn't know yet
+    const pending = this._pendingViewId
+    if (pending && this._viewId === ALL_VIEW_ID) {
+      this._pendingViewId = ''
+      if (findView(this._views, pending)) {
+        this._viewId = pending
+        saveViewState(this._storageKey, {view: pending})
+        this._writeUrl()
+      }
+    }
+  }
+
+  // Saves the views of this browser on the server, once
+  async _moveLocalViews() {
+    const {namespace} = this
+    const created = []
+    for (const view of loadSavedFilters(this._storageKey)) {
+      const names = filterNames([...this._sharedFilters, ...created])
+      const filter = this._customFilter({
+        ...view,
+        name: uniqueName(view.name, names),
+      })
+      // eslint-disable-next-line no-await-in-loop
+      const result = await this._write(null, () =>
+        createFilter(this.appState, namespace, filter)
+      )
+      if (result === 'denied') {
+        this._shareBlocked = true
+      }
+      if (result !== 'ok') {
+        break
+      }
+      created.push(filter)
+      deleteSavedFilter(view.id)
+    }
+    if (created.length > 0 && namespace === this.namespace) {
+      const names = filterNames(created)
+      this._setSharedFilters([
+        ...this._sharedFilters.filter(f => !names.includes(f.name)),
+        ...created,
+      ])
+    }
+  }
+
+  _loadViews() {
+    if (!this._showsViews) {
+      return
+    }
+    const views = this._collectViews()
+    // unchanged views are not counted again
+    if (!rulesEqual(views, this._views)) {
+      this._views = views
+    }
+    if (!findView(this._views, this._viewId)) {
+      this._viewId = ALL_VIEW_ID
+    }
+  }
+
+  // Applies the filters, the sort order and the layout of the view of
+  // `id`, or no filters and the default sort order for "All", which keeps
+  // the current layout
+  _selectView(id) {
+    this._closePopover(false, {focus: false})
+    this._loadViews()
+    const view = findView(this._views, id)
+    const {pills, tree} = viewFilters(view, this._serverSections)
+    const oldId = this._viewId
+    this._viewId = view ? view.id : ALL_VIEW_ID
+    this._pendingViewId = ''
+    this._pills = pills
+    this._tree = tree === null ? null : structuredClone(tree)
+    this._clearGoqlForm()
+    this._hideGoqlError()
+    // another view is a new entry of the browser history, a reset is not
+    this._fireFiltersChanged({
+      push: this._viewId !== oldId,
+      sort: viewSort(view, this.defaultSort),
+      layout: view ? viewLayout(view, this.defaultLayout) : '',
+    })
+  }
+
+  _viewError(message = this._('The view could not be saved.')) {
+    fireEvent(this, 'grampsjs:error', {message})
+  }
+
+  // Saves the active filters as a new view named `name`, or into the view
+  // of `id`, and selects it. The view shows at once, with the count of the
+  // objects listed now, and the server writes it in the background. A new
+  // view goes to the server if this user may save it there, and to this
+  // browser if not or if the server can't be reached, from where it moves
+  // to the server later. A write the server refuses is undone, with an
+  // error.
+  async _saveView(name, id = '') {
+    const existing = id ? findView(this._views, id) : undefined
+    if (id && !existing) {
+      return
+    }
+    const payload = this._viewPayload
+    if (!(existing ? existing.shared : this._canShare)) {
+      this._saveLocalView(name, payload, id)
+      return
+    }
+    const view = existing
+      ? {...existing, ...payload}
+      : {id: newId(), namespace: this._storageKey, name, ...payload}
+    const filter = this._customFilter(view)
+    const old = this._sharedFilters.find(f => f.name === filter.name)
+    const oldId = this._viewId
+    this._seedCount(view.id)
+    this._setSharedFilters([
+      ...this._sharedFilters.filter(f => f.name !== filter.name),
+      filter,
+    ])
+    this._showView(view.id)
+    const result = await this._write(filter, () =>
+      existing
+        ? updateFilter(this.appState, this.namespace, filter)
+        : createFilter(this.appState, this.namespace, filter)
+    )
+    if (result === 'ok') {
+      return
+    }
+    // undo
+    this._setSharedFilters([
+      ...this._sharedFilters.filter(f => f.name !== filter.name),
+      ...(existing && old ? [old] : []),
+    ])
+    if (!existing && (result === 'failed' || result === 'denied')) {
+      if (result === 'denied') {
+        this._shareBlocked = true
+      }
+      if (this._saveLocalView(name, payload) !== null) {
+        return
+      }
+    } else {
+      this._viewError(
+        result === 'exists'
+          ? this._('A view with this name already exists')
+          : undefined
+      )
+    }
+    if (!existing && findView(this._views, oldId)) {
+      this._showView(oldId)
+    }
+  }
+
+  // Runs a write of the custom filters after the earlier ones. A sync
+  // keeps `filter` until it is written.
+  _write(filter, write) {
+    if (filter) {
+      this._writing.set(filter.name, filter)
+    }
+    const result = this._writeQueue.then(write).finally(() => {
+      if (filter && this._writing.get(filter.name) === filter) {
+        this._writing.delete(filter.name)
+      }
+    })
+    this._writeQueue = result.catch(() => null)
+    return result
+  }
+
+  // Saves a view in this browser, see `saveView`, and selects it
+  _saveLocalView(name, payload, id = '') {
+    const view = saveView(this._storageKey, name, payload, id)
+    if (view === null) {
+      this._viewError()
+      return null
+    }
+    this._seedCount(view.id)
+    this._loadViews()
+    this._showView(view.id)
+    return view
+  }
+
+  // Selects the view of `id` without applying its filters, which are the
+  // active ones
+  _showView(id) {
+    this._viewId = id
+    this._pendingViewId = ''
+    saveViewState(this._storageKey, {view: this._viewId})
+    this._writeUrl()
+  }
+
+  // The view of `id` gets the count of the objects the active filters
+  // match, which the list knows already
+  _seedCount(id) {
+    const count = this._count({
+      filters: this.filters,
+      localFilters: this.localFilters,
+    })
+    if (typeof count === 'number') {
+      this._viewCounts = {...this._viewCounts, [id]: count}
+    }
+  }
+
+  // Moves the view of `id` to position `index` among the views. The tabs
+  // move at once; the views whose position changed are saved in the
+  // background, and moved back if the server refuses.
+  async _moveView(id, index) {
+    const {views, changed} = moveView(this._views, id, index)
+    if (changed.length === 0) {
+      return
+    }
+    const local = changed.filter(view => !view.shared)
+    if (
+      local.length > 0 &&
+      !saveViewOrder(Object.fromEntries(local.map(v => [v.id, v.order])))
+    ) {
+      this._viewError()
+      return
+    }
+    const options = this._viewOptions
+    const byId = new Map(changed.map(view => [view.id, view]))
+    const writes = []
+    const filters = this._sharedFilters.map(filter => {
+      const view = byId.get(customFilterToView(filter, options)?.id)
+      if (!view?.shared) {
+        return filter
+      }
+      const updated = orderedCustomFilter(filter, view, this._storageKey)
+      writes.push([filter, updated])
+      return updated
+    })
+    this._views = views
+    if (writes.length === 0) {
+      return
+    }
+    this._setSharedFilters(filters)
+    const results = await Promise.all(
+      writes.map(([, filter]) =>
+        this._write(filter, () =>
+          updateFilter(this.appState, this.namespace, filter)
+        )
+      )
+    )
+    const failed = writes.filter((_w, i) => results[i] !== 'ok')
+    if (failed.length === 0) {
+      return
+    }
+    const restore = new Map(failed.map(([old, filter]) => [filter, old]))
+    this._setSharedFilters(this._sharedFilters.map(f => restore.get(f) ?? f))
+    this._viewError(this._('The order of the views could not be saved.'))
+  }
+
+  async _handleRenameView(e) {
+    const {id, name} = e.detail
+    const view = findView(this._views, id)
+    if (!view?.shared) {
+      if (renameSavedFilter(id, name) === null) {
+        this._viewError()
+      }
+      this._loadViews()
+      return
+    }
+    // a custom filter is known by its name, so it is saved under the new
+    // name and the old one is deleted
+    const old = this._sharedFilters.find(
+      filter => customFilterToView(filter, this._viewOptions)?.id === id
+    )
+    const filter = {...this._customFilter({...view, name})}
+    if (old && !old.comment?.trim().startsWith('{')) {
+      // a filter made elsewhere keeps its rules and comment
+      Object.assign(filter, {...old, name})
+    }
+    const result = await this._write(filter, () =>
+      createFilter(this.appState, this.namespace, filter)
+    )
+    if (result !== 'ok') {
+      this._viewError(
+        result === 'exists'
+          ? this._('A view with this name already exists')
+          : undefined
+      )
+      return
+    }
+    const deleted = await this._write(null, () =>
+      deleteFilter(this.appState, this.namespace, view.name)
+    )
+    this._setSharedFilters([
+      ...this._sharedFilters.filter(
+        f =>
+          f.name !== filter.name && (deleted !== 'ok' || f.name !== view.name)
+      ),
+      filter,
+    ])
+    if (!findView(this._views, this._viewId)) {
+      // a filter made elsewhere is known by its name
+      this._viewId = customFilterToView(filter, this._viewOptions).id
+    }
+    saveViewState(this._storageKey, {view: this._viewId})
+    this._writeUrl()
+  }
+
+  get _viewOptions() {
+    return {list: this._storageKey, namespace: this.namespace}
+  }
+
+  // The filters of a deleted view stay active, under "All"
+  async _handleDeleteView(e) {
+    const view = findView(this._views, e.detail.id)
+    if (view?.shared) {
+      const result = await this._write(null, () =>
+        deleteFilter(this.appState, this.namespace, view.name)
+      )
+      if (result !== 'ok') {
+        this._viewError(this._('The view could not be deleted.'))
+        return
+      }
+      this._setSharedFilters(
+        this._sharedFilters.filter(filter => filter.name !== view.name)
+      )
+    } else {
+      deleteSavedFilter(e.detail.id)
+      this._loadViews()
+    }
+    saveViewState(this._storageKey, {view: this._viewId})
+    this._writeUrl()
+  }
+
+  // The number of objects of the filters, a promise of it, or null, from
+  // the counter of the list. The counts of the counter are kept.
+  _count({filters, localFilters}) {
+    const counter = this.viewCounter
+    if (typeof counter !== 'function') {
+      return null
+    }
+    if (this._countCacheFor !== counter) {
+      this._countCacheFor = counter
+      this._countCache = new Map()
+    }
+    const key = JSON.stringify([filters, localFilters])
+    if (!this._countCache.has(key)) {
+      let count
+      try {
+        count = counter({filters, localFilters})
+      } catch (_) {
+        count = null
+      }
+      this._countCache.set(key, count)
+    }
+    return this._countCache.get(key)
+  }
+
+  // Counts the objects of "All" and each view, if the view counts them
+  async _countViews() {
+    const request = {}
+    this._countRequest = request
+    const counter = this.viewCounter
+    if (typeof counter !== 'function') {
+      this._viewCounts = {}
+      return
+    }
+    const tabs = [undefined, ...this._views]
+    const counts = await Promise.all(
+      tabs.map(view => {
+        const {pills, tree} = viewFilters(view, this._serverSections)
+        const isLocal = pill => this._isLocal(pill)
+        const filters =
+          tree === null
+            ? pills.filter(pill => !isLocal(pill)).map(p => p.rule)
+            : treeToFilters(tree)
+        const localFilters = pills.filter(isLocal).map(p => p.rule)
+        return Promise.resolve(this._count({filters, localFilters})).catch(
+          () => null
+        )
+      })
+    )
+    if (this._countRequest !== request) {
+      return
+    }
+    const result = {}
+    tabs.forEach((view, i) => {
+      if (typeof counts[i] === 'number') {
+        result[view?.id ?? ALL_VIEW_ID] = counts[i]
+      }
+    })
+    this._viewCounts = result
   }
 }
 

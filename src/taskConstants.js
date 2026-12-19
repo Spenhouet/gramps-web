@@ -134,6 +134,31 @@ export function sortTasks(tasks, key = 'status', locale = undefined) {
   return [...tasks].sort((a, b) => compare(a, b, locale))
 }
 
+// A regular expression matching exactly one of `values`
+function anyOf(values) {
+  const escaped = values.map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  return `^(?:${escaped.join('|')})$`
+}
+
+// The values of the Priority attribute of each priority label, see
+// priorityLabel
+const PRIORITY_PATTERNS = {High: '[0-4]', Medium: '5', Low: '[6-9]'}
+
+// The Gramps rule of the tasks with one of the values of `rules` for an
+// attribute, which a saved view keeps for Gramps desktop (see
+// sharedViews.js), or null if Gramps can't match them; `pattern` gives the
+// pattern of the values
+function attributeRules(attribute, rules, pattern = anyOf) {
+  const values = rules.map(rule => rule.values?.[0]).filter(Boolean)
+  if (values.length === 0) {
+    return []
+  }
+  const value = pattern(values)
+  return value === null
+    ? null
+    : [{name: 'HasAttribute', values: [attribute, value], regex: true}]
+}
+
 // Filter sections of the task list, which filter the loaded tasks. Their
 // rules are {name: 'Status' | 'Priority', values: [label]}.
 export function taskStatusFilter(_) {
@@ -147,6 +172,7 @@ export function taskStatusFilter(_) {
       label: _(status),
       rule: {name: 'Status', values: [status]},
     })),
+    grampsRules: rules => attributeRules('Status', rules),
   }
 }
 
@@ -161,6 +187,11 @@ export function taskPriorityFilter(_) {
       label: _(label),
       rule: {name: 'Priority', values: [label]},
     })),
+    grampsRules: rules =>
+      attributeRules('Priority', rules, labels => {
+        const patterns = labels.map(label => PRIORITY_PATTERNS[label] ?? null)
+        return patterns.includes(null) ? null : `^(?:${patterns.join('|')})$`
+      }),
   }
 }
 

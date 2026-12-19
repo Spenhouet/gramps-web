@@ -4,10 +4,10 @@ so that they survive switching views and reloading the app.
 
 `localStorage` holds `{[treeId]: {[view]: state}}` under
 `grampsjs_view_filters`, where `view` names the list, e.g. 'people' or
-'tasks', and `state` is `{pills, tree, sort}`: the pills of
+'tasks', and `state` is `{pills, tree, sort, view}`: the pills of
 <grampsjs-filters> (see filterDefinitions.js), the filter of the condition
-builder or null (see filterBuilder.js) and the view's sort order. Each part
-is optional.
+builder or null (see filterBuilder.js), the view's sort order and the id of
+the selected saved view (see savedViews.js). Each part is optional.
 */
 
 import {getTreeId} from './api.js'
@@ -55,6 +55,9 @@ export function loadViewState(view) {
   }
   if (typeof state.sort === 'string') {
     result.sort = state.sort
+  }
+  if (typeof state.view === 'string') {
+    result.view = state.view
   }
   return result
 }

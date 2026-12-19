@@ -6,6 +6,7 @@ the list with the same filters.
   joined by `~`, e.g. `f=taskStatus~Status~Open`
 - `tree`: the condition builder's filter as `rules` JSON (see `serializeNode`
   in filterBuilder.js)
+- `view`: the id of the selected saved view (see savedViews.js)
 - `sort`: the sort order of the list
 
 The parts of a value are percent-encoded, with `+` for a space, and with
@@ -15,7 +16,7 @@ The parts of a value are percent-encoded, with `+` for a space, and with
 
 import {rulesToTree, serializeNode} from './filterBuilder.js'
 
-export const FILTER_PARAMS = ['f', 'tree', 'sort']
+export const FILTER_PARAMS = ['f', 'tree', 'view', 'sort']
 
 function encodePart(value) {
   return encodeURIComponent(value)
@@ -51,15 +52,18 @@ export function decodePill(value) {
   return {sectionId, rule: {name, values}}
 }
 
-// The query parameters of the filters `{pills, tree, sort}`, each
+// The query parameters of the filters `{pills, tree, view, sort}`, each
 // `key=value`. A sort order equal to `defaultSort` is left out.
 export function encodeFilterParams(
-  {pills = [], tree = null, sort},
+  {pills = [], tree = null, view, sort},
   {defaultSort = ''} = {}
 ) {
   const params = pills.map(pill => `f=${encodePill(pill)}`)
   if (tree) {
     params.push(`tree=${encodePart(JSON.stringify(serializeNode(tree)))}`)
+  }
+  if (view) {
+    params.push(`view=${encodePart(view)}`)
   }
   if (sort && sort !== defaultSort) {
     params.push(`sort=${encodePart(sort)}`)
@@ -81,9 +85,9 @@ function splitQuery(search) {
 }
 
 // The filters in a query string: `{present}` with whether it has any
-// filter parameter, and the valid `pills`, `tree` and `sort`
+// filter parameter, and the valid `pills`, `tree`, `view` and `sort`
 export function decodeFilterParams(search) {
-  const result = {present: false, pills: [], tree: null, sort: ''}
+  const result = {present: false, pills: [], tree: null, view: '', sort: ''}
   for (const [key, value] of splitQuery(search)) {
     if (!FILTER_PARAMS.includes(key)) {
       continue

@@ -59,13 +59,14 @@ describe('filter URL', () => {
   it('encodes and decodes all parts', () => {
     const tree = orTree()
     const params = encodeFilterParams(
-      {pills: [openPill, birthPill], tree, sort: 'priority'},
+      {pills: [openPill, birthPill], tree, view: 'v1', sort: 'priority'},
       {defaultSort: 'status'}
     )
     const decoded = decodeFilterParams(`?${params.join('&')}`)
     expect(decoded).toMatchObject({
       present: true,
       pills: [openPill, birthPill],
+      view: 'v1',
       sort: 'priority',
     })
     expect(serializeNode(decoded.tree)).toEqual(serializeNode(tree))
@@ -74,14 +75,17 @@ describe('filter URL', () => {
   it('leaves out empty parts and the default sort order', () => {
     expect(
       encodeFilterParams(
-        {pills: [], tree: null, sort: 'status'},
-        {defaultSort: 'status'}
+        {pills: [], tree: null, view: '', sort: 'status'},
+        {
+          defaultSort: 'status',
+        }
       )
     ).toEqual([])
     expect(decodeFilterParams('')).toEqual({
       present: false,
       pills: [],
       tree: null,
+      view: '',
       sort: '',
     })
   })
@@ -98,7 +102,7 @@ describe('filter URL', () => {
   })
 
   it('replaces the filter parameters and keeps the others', () => {
-    expect(replaceFilterParams('?x=1&f=a~b&sort=v', ['f=c~d'])).toBe(
+    expect(replaceFilterParams('?x=1&f=a~b&view=v', ['f=c~d'])).toBe(
       '?x=1&f=c~d'
     )
     expect(replaceFilterParams('?f=a~b', [])).toBe('')

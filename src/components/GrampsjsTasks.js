@@ -22,6 +22,7 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent, objectTypeToEndpoint} from '../util.js'
 import {
   resultCountLabel,
+  rulesEqual,
   tagFilter,
   textFilter,
   withCounts,
@@ -49,6 +50,9 @@ import {loadViewState, saveViewState} from '../viewFilterState.js'
 const TASKS_VIEW = 'tasks'
 
 const DEFAULT_SORT = 'status'
+
+// the Gramps rule of all tasks, which a shared view's custom filter holds
+const TASK_GRAMPS_RULES = [{name: 'HasTag', values: ['ToDo']}]
 
 class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -216,6 +220,8 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
       _statusMenuTask: {type: Object},
       // rules of the status and priority filters
       _localFilters: {type: Array},
+      // counts the tasks of the saved views, see GrampsjsFilters.js
+      _viewCounter: {attribute: false},
       // a key of TASK_SORT_ORDERS
       _sortKey: {type: String},
       // what links to the objects of the linked object filter, by
@@ -235,6 +241,11 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     this._statusMenuTask = null
     this._localFilters = []
     this._linked = {}
+    // the rules of the other filters, which the loaded tasks match
+    this._serverFilters = []
+    this._viewCounter = null
+    // whether the tasks have been loaded, so that they can be counted
+    this._dataLoaded = false
     this._sortKey = loadViewState(TASKS_VIEW).sort ?? DEFAULT_SORT
     if (!(this._sortKey in TASK_SORT_ORDERS)) {
       this._sortKey = DEFAULT_SORT
@@ -250,6 +261,14 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   // Selected tasks that are no longer listed, e.g. after a filter change or
   // a reload, are deselected
   willUpdate(changed) {
+    // the tasks are counted once loaded, and again once the linked objects
+    // are known, which some views filter by
+    if (changed.has('data') && changed.get('data') !== undefined) {
+      this._dataLoaded = true
+    }
+    if (this._dataLoaded && ['data', '_linked'].some(p => changed.has(p))) {
+      this._viewCounter = this._newViewCounter()
+    }
     if (changed.has('data') || changed.has('_localFilters')) {
       this._fetchLinked(changed.has('data'))
     }
@@ -309,6 +328,18 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     this._linked = {...this._linked, ...fetched}
   }
 
+  // Counts the loaded tasks for the saved views whose other filters are the
+  // ones the tasks were loaded with
+  _newViewCounter() {
+    const tasks = this.data
+    const serverFilters = this._serverFilters
+    const options = {linked: this._linked}
+    return ({filters, localFilters}) =>
+      rulesEqual(filters, serverFilters)
+        ? filterTasks(tasks, localFilters, options).length
+        : null
+  }
+
   // The status, priority and last change entries count the loaded tasks
   get _filterDefinitions() {
     const _ = s => this._(s)
@@ -331,9 +362,12 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         .definitions="${this._filterDefinitions}"
         namespace="sources"
         storagekey="${TASKS_VIEW}"
+        savedviews
         urlsync
         .sort="${this._sortKey}"
         defaultsort="${DEFAULT_SORT}"
+        .viewCounter="${this._viewCounter}"
+        .grampsBaseRules="${TASK_GRAMPS_RULES}"
         @filters:changed="${this._handleFiltersChanged}"
       >
         ${this._renderResultCount()} ${this._renderSort()}
@@ -375,8 +409,8 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   }
 
   // The status and priority filters apply here, and the sort order of a
-  // URL; the event goes on to the view, which loads the tasks for the other
-  // filters
+  // URL or a selected view; the event goes on to the view, which loads the
+  // tasks for the other filters
   _handleFiltersChanged(e) {
     const {sort} = e.detail
     if (sort in TASK_SORT_ORDERS && sort !== this._sortKey) {
@@ -384,6 +418,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
       saveViewState(TASKS_VIEW, {sort})
     }
     this._localFilters = e.detail.localFilters ?? []
+    this._serverFilters = e.detail.filters ?? []
     this._hasServerFilters = (e.detail.filters ?? []).length > 0
   }
 
