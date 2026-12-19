@@ -454,6 +454,7 @@ export class GrampsjsUsers extends GrampsjsAppStateMixin(LitElement) {
         .appState="${this.appState}"
         nogoql
         .definitions="${this._filterDefinitions}"
+        storagekey="users"
         @filters:changed="${e => {
           this._localFilters = e.detail.localFilters ?? []
         }}"

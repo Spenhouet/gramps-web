@@ -43,6 +43,10 @@ import {
   taskPriorityFilter,
   taskStatusFilter,
 } from '../taskConstants.js'
+import {loadViewState, saveViewState} from '../viewFilterState.js'
+
+// the name of the task list in the stored filters and sort order
+const TASKS_VIEW = 'tasks'
 
 const DEFAULT_SORT = 'status'
 
@@ -231,7 +235,10 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     this._statusMenuTask = null
     this._localFilters = []
     this._linked = {}
-    this._sortKey = DEFAULT_SORT
+    this._sortKey = loadViewState(TASKS_VIEW).sort ?? DEFAULT_SORT
+    if (!(this._sortKey in TASK_SORT_ORDERS)) {
+      this._sortKey = DEFAULT_SORT
+    }
     // the filtered and sorted tasks
     this._tasks = []
   }
@@ -323,6 +330,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         .appState="${this.appState}"
         .definitions="${this._filterDefinitions}"
         namespace="sources"
+        storagekey="${TASKS_VIEW}"
         @filters:changed="${this._handleFiltersChanged}"
       >
         ${this._renderResultCount()} ${this._renderSort()}
@@ -353,6 +361,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
       }))}"
       @toolbar-menu:select="${e => {
         this._sortKey = e.detail.value
+        saveViewState(TASKS_VIEW, {sort: this._sortKey})
       }}"
     ></grampsjs-toolbar-menu>`
   }

@@ -57,6 +57,7 @@ import {
   treeToPills,
 } from '../filterBuilder.js'
 import {loadSavedFilters} from '../savedFilters.js'
+import {loadViewState, saveViewState} from '../viewFilterState.js'
 
 // The section of the GOQL expression, which has its own field applied on
 // demand
@@ -360,6 +361,9 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       // hides the GOQL section, e.g. for a list that is only filtered
       // locally and has no server query the expression could go to
       nogoql: {type: Boolean},
+      // names the list, e.g. 'people', to keep its filters on this device
+      // across views and reloads; see viewFilterState.js
+      storageKey: {type: String, attribute: 'storagekey', noAccessor: true},
       // set by the view while its last request failed
       errorGoql: {type: Boolean},
       // hides the error while the expression is edited
@@ -383,6 +387,9 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._goqlErrorHidden = false
     this._pills = []
     this._tree = null
+    this._storageKey = ''
+    // whether restored filters still have to be reported
+    this._restorePending = false
     this._openId = ''
     // the chip the open popover belongs to, which gets the focus back
     this._anchor = null
@@ -404,13 +411,44 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     super.disconnectedCallback()
   }
 
-  // Keeps the open popover at its chip, which moves when chips come and go
+  get storageKey() {
+    return this._storageKey
+  }
+
+  // Restores the stored filters right away, so that the view's first
+  // request already applies them
+  set storageKey(value) {
+    const old = this._storageKey
+    if (value === old) {
+      return
+    }
+    this._storageKey = value ?? ''
+    if (this._storageKey) {
+      const {pills = [], tree = null} = loadViewState(this._storageKey)
+      this._pills = pills
+      this._tree = tree
+      this._restorePending = this._pills.length > 0 || this._tree !== null
+    }
+    this.requestUpdate('storageKey', old)
+  }
+
+  // Reports restored filters, e.g. for the rules of local sections, which
+  // only the parent applies. Keeps the open popover at its chip, which
+  // moves when chips come and go.
   updated(changed) {
     super.updated(changed)
     this._observeBar()
     if (this._openId && this._anchor) {
       this._anchorToChip()
       this._placePopover()
+    }
+    if (this._restorePending) {
+      this._restorePending = false
+      fireEvent(this, 'filters:changed', {
+        filters: this.filters,
+        localFilters: this.localFilters,
+        restored: true,
+      })
     }
   }
 
@@ -1116,6 +1154,9 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _fireFiltersChanged() {
+    if (this._storageKey) {
+      saveViewState(this._storageKey, {pills: this._pills, tree: this._tree})
+    }
     fireEvent(this, 'filters:changed', {
       filters: this.filters,
       localFilters: this.localFilters,

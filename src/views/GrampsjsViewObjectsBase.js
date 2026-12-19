@@ -42,6 +42,7 @@ import {apiVersionAtLeast, fireEvent, treeIsEmpty} from '../util.js'
 import {awaitTaskResponse} from '../taskResponse.js'
 import {resultCountLabel, tagFilter} from '../filterDefinitions.js'
 import {fetchAllTags} from '../tags.js'
+import {loadViewState, saveViewState} from '../viewFilterState.js'
 
 // Deleting or editing more objects than this runs in a background task
 const BACKGROUND_THRESHOLD = 10
@@ -249,6 +250,8 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this._deleteBlockedInfo = null
     this._showActionError = false
     this._currentAction = ''
+    // whether the stored sort order has been read
+    this._viewStateLoaded = false
   }
 
   // eslint-disable-next-line class-methods-use-this
@@ -387,6 +390,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         .appState="${this.appState}"
         .definitions="${this.filterDefinitions}"
         namespace="${this.filterNamespace}"
+        storagekey="${this._objectsName}"
         ?errorGoql="${this.error}"
       >
         ${this.appState.permissions.canEdit ? this._renderSelectButton() : ''}
@@ -1058,7 +1062,11 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     )
   }
 
-  _handleFiltersChanged() {
+  // Filters restored from storage already apply to the first request
+  _handleFiltersChanged(e) {
+    if (e?.detail?.restored && this._fullUrl === this._oldUrl) {
+      return
+    }
     this._page = 1
     this._fetchData()
   }
@@ -1165,6 +1173,20 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     }
     this._allMatchingRows = data.data
     this._selectedHandles = data.data.map(row => row.handle)
+  }
+
+  // The sort order of the last visit applies until the user changes it
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (!this._viewStateLoaded && this._objectsName) {
+      this._viewStateLoaded = true
+      const {sort} = loadViewState(this._objectsName)
+      if (sort) {
+        this._sort = sort
+      }
+    } else if (changed.has('_sort') && this._objectsName) {
+      saveViewState(this._objectsName, {sort: this._sort})
+    }
   }
 
   update(changed) {
