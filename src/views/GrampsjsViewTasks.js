@@ -69,6 +69,14 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     `
   }
 
+  // a link to the tasks has no filters in its URL
+  update(changed) {
+    super.update(changed)
+    if (changed.has('active') && this.active) {
+      this.renderRoot.querySelector('grampsjs-tasks')?.syncUrl()
+    }
+  }
+
   _handleClickAdd() {
     fireEvent(this, 'nav', {path: 'new_task'})
   }

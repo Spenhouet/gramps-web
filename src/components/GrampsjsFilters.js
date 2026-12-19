@@ -2,6 +2,12 @@
 The filter bar of a list: a chip for each section of the filters, which
 opens the section's editor in a popover, and a menu with the rarely used
 sections, the GOQL expression, the condition builder and the saved filters.
+
+With `urlsync`, the filters and the list's `sort` are also kept in the
+query string of the page's URL (see filterUrl.js). A URL with filter
+parameters wins over the stored filters. Changes of the filters replace
+the URL, so that "back" leaves the list instead of undoing them one by
+one.
 */
 
 import {LitElement, css, html, nothing} from 'lit'
@@ -57,6 +63,12 @@ import {
   treeToPills,
 } from '../filterBuilder.js'
 import {loadSavedFilters} from '../savedFilters.js'
+import {
+  decodeFilterParams,
+  encodeFilterParams,
+  replaceFilterParams,
+  sameFilters,
+} from '../filterUrl.js'
 import {loadViewState, saveViewState} from '../viewFilterState.js'
 
 // The section of the GOQL expression, which has its own field applied on
@@ -375,6 +387,13 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       _openId: {type: String},
       _popoverStyle: {type: Object},
       _savedFilters: {type: Array},
+      // keeps the filters in the URL, see above
+      urlSync: {type: Boolean, attribute: 'urlsync'},
+      // the sort order of the list, kept in the URL with `urlsync`; the
+      // list gets the sort order of a URL with the restored filters
+      sort: {type: String},
+      // the sort order the URL leaves out
+      defaultSort: {type: String, attribute: 'defaultsort'},
     }
   }
 
@@ -395,19 +414,29 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._anchor = null
     this._popoverStyle = {}
     this._savedFilters = []
+    this.urlSync = false
+    this.sort = ''
+    this.defaultSort = ''
+    // the path of the page whose URL holds the filters, set with `urlsync`
+    this._urlPage = ''
+    // the sort order of the URL, reported with the restored filters
+    this._restoreSort = ''
     // the section to open once the menu has closed
     this._pendingId = ''
     this._handleOutsidePointer = this._handleOutsidePointer.bind(this)
+    this._handlePopState = this._handlePopState.bind(this)
   }
 
   connectedCallback() {
     super.connectedCallback()
     document.addEventListener('pointerdown', this._handleOutsidePointer)
+    window.addEventListener('popstate', this._handlePopState)
   }
 
   disconnectedCallback() {
     this._barObserver?.disconnect()
     document.removeEventListener('pointerdown', this._handleOutsidePointer)
+    window.removeEventListener('popstate', this._handlePopState)
     super.disconnectedCallback()
   }
 
@@ -427,7 +456,14 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       const {pills = [], tree = null} = loadViewState(this._storageKey)
       this._pills = pills
       this._tree = tree
-      this._restorePending = this._pills.length > 0 || this._tree !== null
+      // the static attribute is there before the bindings are set
+      if (this.urlSync || this.hasAttribute('urlsync')) {
+        this._restoreFromUrl()
+      }
+      this._restorePending =
+        this._pills.length > 0 ||
+        this._tree !== null ||
+        this._restoreSort !== ''
     }
     this.requestUpdate('storageKey', old)
   }
@@ -444,10 +480,13 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     }
     if (this._restorePending) {
       this._restorePending = false
+      const sort = this._restoreSort
+      this._restoreSort = ''
       fireEvent(this, 'filters:changed', {
         filters: this.filters,
         localFilters: this.localFilters,
         restored: true,
+        ...(sort ? {sort} : {}),
       })
     }
   }
@@ -523,6 +562,12 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
       el.style.order = index < first ? '' : '2'
     })
     menu.querySelector('.row-break').hidden = first >= filters.length
+  }
+
+  // The URL gets the restored filters, or the sort order once it changes
+  firstUpdated(changed) {
+    super.firstUpdated(changed)
+    this._writeUrl()
   }
 
   // the view's sections and the GOQL section
@@ -1136,11 +1181,15 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._goqlErrorHidden = true
   }
 
-  // every failed request shows the error again
+  // Every failed request shows the error again. The URL gets a new sort
+  // order.
   willUpdate(changed) {
     super.willUpdate(changed)
     if (changed.has('errorGoql') && this.errorGoql) {
       this._goqlErrorHidden = false
+    }
+    if (changed.has('sort') && this.hasUpdated) {
+      this._writeUrl()
     }
   }
 
@@ -1153,14 +1202,86 @@ export class GrampsjsFilters extends GrampsjsAppStateMixin(LitElement) {
     this._fireFiltersChanged()
   }
 
-  _fireFiltersChanged() {
+  _fireFiltersChanged({sort = ''} = {}) {
+    this._writeUrl()
     if (this._storageKey) {
       saveViewState(this._storageKey, {pills: this._pills, tree: this._tree})
     }
     fireEvent(this, 'filters:changed', {
       filters: this.filters,
       localFilters: this.localFilters,
+      ...(sort ? {sort} : {}),
     })
+  }
+
+  // The filters of the URL, with the pills of known sections only
+  _urlFilters() {
+    const url = decodeFilterParams(window.location.search)
+    return {
+      ...url,
+      pills: url.pills.filter(pill =>
+        findSection(this._sections, pill.sectionId)
+      ),
+    }
+  }
+
+  // Takes the filters of the URL of the page, if it has any
+  _restoreFromUrl() {
+    this._urlPage = window.location.pathname
+    const url = this._urlFilters()
+    if (!url.present) {
+      return
+    }
+    this._pills = url.pills
+    this._tree = url.tree
+    this._restoreSort = url.sort
+    saveViewState(this._storageKey, {pills: this._pills, tree: this._tree})
+  }
+
+  // Back and forward to another entry of the list apply its filters. An
+  // entry without filter parameters has none.
+  _handlePopState() {
+    if (!this._urlPage || window.location.pathname !== this._urlPage) {
+      return
+    }
+    const url = this._urlFilters()
+    const sort = url.sort || this.defaultSort
+    if (
+      sameFilters(url, {pills: this._pills, tree: this._tree}) &&
+      (!sort || sort === this.sort)
+    ) {
+      return
+    }
+    this._closePopover(false, {focus: false})
+    this._pills = url.pills
+    this._tree = url.tree
+    this._clearGoqlForm()
+    this._hideGoqlError()
+    this._fireFiltersChanged({sort})
+  }
+
+  // Puts the filters into the URL of the page, while it is shown
+  _writeUrl() {
+    if (!this._urlPage || window.location.pathname !== this._urlPage) {
+      return
+    }
+    const params = encodeFilterParams(
+      {pills: this._pills, tree: this._tree, sort: this.sort},
+      {defaultSort: this.defaultSort}
+    )
+    const {pathname, search, hash} = window.location
+    const newSearch = replaceFilterParams(search, params)
+    if (newSearch === search) {
+      return
+    }
+    const url = `${pathname}${newSearch}${hash}`
+    window.history.replaceState(window.history.state, '', url)
+  }
+
+  // Puts the filters into the URL again, e.g. once the list is shown again
+  // after a link to it, which has no filter parameters
+  syncUrl() {
+    this._writeUrl()
   }
 }
 

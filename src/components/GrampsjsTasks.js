@@ -331,6 +331,9 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         .definitions="${this._filterDefinitions}"
         namespace="sources"
         storagekey="${TASKS_VIEW}"
+        urlsync
+        .sort="${this._sortKey}"
+        defaultsort="${DEFAULT_SORT}"
         @filters:changed="${this._handleFiltersChanged}"
       >
         ${this._renderResultCount()} ${this._renderSort()}
@@ -366,9 +369,20 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     ></grampsjs-toolbar-menu>`
   }
 
-  // The status and priority filters apply here; the event goes on to the
-  // view, which loads the tasks for the other filters
+  // Puts the filters into the URL again once the list is shown again
+  syncUrl() {
+    this.renderRoot?.querySelector('grampsjs-filters')?.syncUrl()
+  }
+
+  // The status and priority filters apply here, and the sort order of a
+  // URL; the event goes on to the view, which loads the tasks for the other
+  // filters
   _handleFiltersChanged(e) {
+    const {sort} = e.detail
+    if (sort in TASK_SORT_ORDERS && sort !== this._sortKey) {
+      this._sortKey = sort
+      saveViewState(TASKS_VIEW, {sort})
+    }
     this._localFilters = e.detail.localFilters ?? []
     this._hasServerFilters = (e.detail.filters ?? []).length > 0
   }

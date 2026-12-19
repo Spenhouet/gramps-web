@@ -391,6 +391,9 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         .definitions="${this.filterDefinitions}"
         namespace="${this.filterNamespace}"
         storagekey="${this._objectsName}"
+        urlsync
+        .sort="${this._sort}"
+        defaultsort="${DEFAULT_SORT}"
         ?errorGoql="${this.error}"
       >
         ${this.appState.permissions.canEdit ? this._renderSelectButton() : ''}
@@ -1062,8 +1065,13 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     )
   }
 
-  // Filters restored from storage already apply to the first request
+  // Filters restored from storage already apply to the first request. The
+  // filters of a URL or of the browser history bring their sort order.
   _handleFiltersChanged(e) {
+    const sort = e?.detail?.sort
+    if (sort && sort !== this._sort) {
+      this._sort = sort
+    }
     if (e?.detail?.restored && this._fullUrl === this._oldUrl) {
       return
     }
@@ -1191,6 +1199,10 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
 
   update(changed) {
     super.update(changed)
+    // a link to the list has no filters in its URL
+    if (changed.has('active') && this.active) {
+      this._filters?.syncUrl()
+    }
     if (this._fullUrl !== this._oldUrl) {
       this._fetchData()
     }
