@@ -583,5 +583,7 @@
   "Assignee": "Assignee",
   "Set Assignee": "Set Assignee",
   "Unassigned": "Unassigned",
-  "Me (%s)": "Me (%s)"
+  "Me (%s)": "Me (%s)",
+  "Created by": "Created by",
+  "created by %s": "created by %s"
 }

@@ -1,6 +1,7 @@
 import {describe, it, expect, afterEach, vi} from 'vitest'
 import '../../src/components/GrampsjsTasks.js'
 import {GrampsjsViewTasks} from '../../src/views/GrampsjsViewTasks.js'
+import {CREATORS_ENDPOINT} from '../../src/taskCreators.js'
 import {fireEvent} from '../../src/util.js'
 import {
   filterTasks,
@@ -508,6 +509,54 @@ describe('GrampsjsViewTasks filters', () => {
   })
 })
 
+describe('GrampsjsViewTasks creators', () => {
+  const history = {
+    data: [
+      {
+        obj_handle: 'a',
+        connection: {user: {name: 'jdoe', full_name: 'Jane Doe'}},
+      },
+    ],
+  }
+
+  function makeView(permissions) {
+    const view = new GrampsjsViewTasks()
+    view.appState = {
+      i18n: {lang: 'en'},
+      permissions,
+      apiGet: vi.fn(async url =>
+        url === CREATORS_ENDPOINT ? history : {data: [task('a')]}
+      ),
+    }
+    return view
+  }
+
+  const creatorRequests = view =>
+    view.appState.apiGet.mock.calls.filter(([url]) => url === CREATORS_ENDPOINT)
+
+  it('loads the creators once the permissions arrive after the tasks', async () => {
+    const view = makeView({})
+    await view._fetchData()
+    expect(view._creators).toBeNull()
+    expect(creatorRequests(view)).toHaveLength(0)
+    view.appState = {...view.appState, permissions: {canViewPrivate: true}}
+    view.willUpdate(new Map([['appState', undefined]]))
+    await vi.waitFor(() => expect(view._creators).not.toBeNull())
+    expect(view._creators.get('a').name).toBe('jdoe')
+    // further changes of the app state request them no more
+    view.willUpdate(new Map([['appState', undefined]]))
+    expect(creatorRequests(view)).toHaveLength(1)
+  })
+
+  it('loads the creators with the tasks if the permissions are known', async () => {
+    const view = makeView({canViewPrivate: true})
+    await view._fetchData()
+    expect(view._creators.get('a').name).toBe('jdoe')
+    view.willUpdate(new Map([['appState', undefined]]))
+    expect(creatorRequests(view)).toHaveLength(1)
+  })
+})
+
 describe('GrampsjsViewTasks bulk update', () => {
   // the view's state that the bulk update uses
   function makeView(results) {
@@ -589,11 +638,32 @@ describe('GrampsjsTasks people', () => {
     ])
   })
 
-  it('filters by "Assigned to me"', async () => {
-    const el = await mount({data, users, me: users[0]})
+  it('shows the creator in the tooltip of the age, if known', async () => {
+    const creators = new Map([['a', {name: 'jdoe', full_name: ''}]])
+    const el = await mount({data, creators})
+    const ages = $$(el, '.age-wide')
+    expect(ages[0].title).toMatch(/^created by jdoe · /)
+    expect(ages[0].textContent).not.toContain('jdoe')
+    expect(ages[1].title).not.toContain('created by')
+    expect(el._filterDefinitions.map(s => s.id)).toContain('taskCreator')
+  })
+
+  it('has no creator filter without creators', async () => {
+    const el = await mount({data})
+    const ids = el._filterDefinitions.map(s => s.id)
+    expect(ids).toContain('taskAssignee')
+    expect(ids).not.toContain('taskCreator')
+  })
+
+  it('filters by "Assigned to me" and by creator', async () => {
+    const creators = new Map([['b', {name: 'jdoe', full_name: ''}]])
+    const el = await mount({data, users, me: users[0], creators})
     el._localFilters = [{name: 'AssignedToMe', values: []}]
     await el.updateComplete
     expect(el._tasks.map(t => t.handle)).toEqual(['a'])
+    el._localFilters = [{name: 'Creator', values: ['jdoe']}]
+    await el.updateComplete
+    expect(el._tasks.map(t => t.handle)).toEqual(['b'])
   })
 
   it('counts the views again once the signed-in user is known', async () => {
@@ -734,11 +804,13 @@ describe('GrampsjsTasks done tasks and board', () => {
   })
 
   it('shows the short age on the card with details in its tooltip', async () => {
-    const board = await openBoard({data: [tagged]})
+    const creators = new Map([['t', {name: 'jdoe', full_name: ''}]])
+    const board = await openBoard({data: [tagged], creators})
     const card = board.shadowRoot.querySelector('.card')
     const age = card.querySelector('.card-meta .age')
     expect(age.textContent.trim()).toBe('16 min')
-    expect(age.title).toMatch(/^changed 16 minutes ago · /)
+    expect(age.title).toMatch(/^changed 16 minutes ago · created by jdoe · /)
+    expect(card.querySelector('.creator')).toBeNull()
   })
 
   it('leaves ToDo out of the tags of list rows', async () => {

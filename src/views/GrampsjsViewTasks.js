@@ -10,6 +10,7 @@ import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {fireEvent, toWritableObject} from '../util.js'
 import {rulesEqual} from '../filterDefinitions.js'
 import {fetchTaskUsers} from '../taskAssignee.js'
+import {fetchTaskCreators} from '../taskCreators.js'
 
 export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
   static get styles() {
@@ -33,6 +34,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
       _unfilteredCount: {type: Number},
       _users: {type: Array},
       _me: {type: Object},
+      _creators: {type: Object},
     }
   }
 
@@ -43,8 +45,12 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._unfilteredCount = -1
     this._users = []
     this._me = null
+    this._creators = null
     // whether the users have been requested
     this._usersRequested = false
+    // whether the creators have been requested with the permission to see
+    // the change history
+    this._creatorsRequested = false
     // URI of the latest request of the task list
     this._latestUri = ''
   }
@@ -57,6 +63,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
         total="${this._unfilteredCount}"
         .users="${this._users}"
         .me="${this._me}"
+        .creators="${this._creators}"
         ?loading="${this.loading}"
         @tasks:update-attribute="${this._handleUpdateAttribute}"
         @filters:changed="${this._handleFiltersChanged}"
@@ -86,6 +93,35 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
   }
 
+  // On a hard load of the page, the permissions may arrive after the tasks
+  // were requested, without the creators
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (
+      changed.has('appState') &&
+      this._latestUri &&
+      !this._creatorsRequested &&
+      this._canViewHistory
+    ) {
+      this._fetchCreators()
+    }
+  }
+
+  get _canViewHistory() {
+    return this.appState?.permissions?.canViewPrivate === true
+  }
+
+  // Loads the creators of the tasks once more, e.g. once the permissions
+  // are known
+  async _fetchCreators() {
+    this._creatorsRequested = true
+    const uri = this._latestUri
+    const creators = await fetchTaskCreators(this.appState)
+    if (uri === this._latestUri && creators !== null) {
+      this._creators = creators
+    }
+  }
+
   _handleClickAdd() {
     fireEvent(this, 'nav', {path: 'new_task'})
   }
@@ -112,11 +148,17 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._fetchUnfilteredCount()
     }
     this._fetchUsers()
-    const data = await this.appState.apiGet(uri)
+    // the creators of all tasks come with one request, next to the tasks
+    this._creatorsRequested = this._canViewHistory
+    const [data, creators] = await Promise.all([
+      this.appState.apiGet(uri),
+      fetchTaskCreators(this.appState),
+    ])
     // a later request has replaced this one
     if (uri !== this._latestUri) {
       return
     }
+    this._creators = creators
     this.loading = false
     if ('data' in data) {
       this.error = false

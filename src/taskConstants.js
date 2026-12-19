@@ -15,6 +15,7 @@ import {
 } from '@mdi/js'
 
 import {countValues, isUser, taskAssignee, userLabel} from './taskAssignee.js'
+import {taskCreator} from './taskCreators.js'
 
 export const TASK_STATUSES = ['Open', 'In Progress', 'Blocked', 'Done']
 
@@ -212,7 +213,7 @@ function attributeRules(attribute, rules, pattern = anyOf) {
 // Filter sections of the task list, which filter the loaded tasks. Their
 // rules are {name: 'Status' | 'Priority', values: [label]},
 // {name: 'Assignee', values: [user name, or '' for none]},
-// and {name: 'AssignedToMe', values: []}.
+// {name: 'AssignedToMe', values: []} and {name: 'Creator', values: [user name]}.
 export function taskStatusFilter(_) {
   return {
     id: 'taskStatus',
@@ -328,6 +329,45 @@ export function taskAssigneeFilter(
   }
 }
 
+// The creators of the tasks with their number of tasks, or null if the
+// creators are unknown
+export function taskCreatorFilter(
+  _,
+  tasks,
+  creators,
+  {selected = [], locale = undefined} = {}
+) {
+  if (!creators) {
+    return null
+  }
+  const names = new Map()
+  for (const task of tasks) {
+    const user = taskCreator(task, creators)
+    if (user) {
+      names.set(user.name, user.full_name || user.name)
+    }
+  }
+  const label = name => names.get(name) ?? name
+  const counts = countWithSelected(
+    tasks.map(task => taskCreator(task, creators)?.name).filter(Boolean),
+    ruleValues(selected, 'Creator'),
+    label,
+    locale
+  )
+  return {
+    id: 'taskCreator',
+    label: _('Created by'),
+    pillLabel: _('Created by'),
+    editor: 'checkboxes',
+    local: true,
+    entries: counts.map(({value, count}) => ({
+      label: label(value),
+      count,
+      rule: {name: 'Creator', values: [value]},
+    })),
+  }
+}
+
 // Filter section of the task list by the time of the last change. Its rules
 // are {name: 'ChangedWithin' | 'ChangedBefore', values: [days]}.
 export function taskChangedFilter(_) {
@@ -405,19 +445,21 @@ function isChanged(task, rule, now) {
 }
 
 // The tasks with any of the filtered statuses, any of the filtered
-// priorities, any of the filtered assignees, any of the filtered times of
-// the last change and a link to any of the filtered objects. `me` is the
-// signed-in user. `now` is in seconds, like a task's change;
+// priorities, any of the filtered assignees, any of the filtered creators,
+// any of the filtered times of the last change and a link to any of the
+// filtered objects. `me` is the signed-in user; without `creators`, the
+// creator rules are ignored. `now` is in seconds, like a task's change;
 // `linked` holds what linkingHandles gives for each linkedObjectKey.
 export function filterTasks(
   tasks,
   rules,
-  {me = null, now = Date.now() / 1000, linked = {}} = {}
+  {me = null, creators = null, now = Date.now() / 1000, linked = {}} = {}
 ) {
   const statuses = ruleValues(rules, 'Status')
   const priorities = ruleValues(rules, 'Priority')
   const assignees = ruleValues(rules, 'Assignee')
   const toMe = rules.some(rule => rule.name === ASSIGNED_TO_ME_RULE.name)
+  const creatorNames = creators ? ruleValues(rules, 'Creator') : []
   const changed = rules.filter(rule =>
     ['ChangedWithin', 'ChangedBefore'].includes(rule.name)
   )
@@ -433,6 +475,8 @@ export function filterTasks(
       (priorities.length === 0 ||
         priorities.includes(priorityLabel(taskAttribute(task, 'Priority')))) &&
       ((assignees.length === 0 && !toMe) || assigneeMatches(task)) &&
+      (creatorNames.length === 0 ||
+        creatorNames.includes(taskCreator(task, creators)?.name)) &&
       (changed.length === 0 ||
         changed.some(rule => isChanged(task, rule, now))) &&
       (links.length === 0 ||

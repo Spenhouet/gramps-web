@@ -36,6 +36,7 @@ import {
   assigneePeople,
   taskAssignee,
 } from '../taskAssignee.js'
+import {taskCreator} from '../taskCreators.js'
 
 // a copy of the task with another status
 function withStatus(task, status) {
@@ -237,6 +238,8 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
       hiddenDone: {type: Number},
       // the users of the tree as [{name, full_name}]
       users: {type: Array},
+      // the creators of the tasks by handle, or null if unknown
+      creators: {type: Object},
       _dragHandle: {type: String},
       _dropStatus: {type: String},
       // statuses set by a drop, until the tasks reload
@@ -249,6 +252,7 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
     this.tasks = []
     this.hiddenDone = 0
     this.users = []
+    this.creators = null
     this._dragHandle = ''
     this._dropStatus = null
     this._moved = {}
@@ -377,18 +381,20 @@ class GrampsjsTaskBoard extends GrampsjsAppStateMixin(LitElement) {
     </div>`
   }
 
-  // The short age, e.g. "16 min"; its tooltip has the full age and the
-  // exact time, as the card has no room for them
+  // The short age, e.g. "16 min"; its tooltip has the full age, who
+  // created the task and the exact time, as the card has no room for them
   _renderAge(task) {
     const label = taskAgeLabel(task)
     if (!label) {
       return ''
     }
     const lang = this.appState?.i18n?.lang || 'en'
+    const user = taskCreator(task, this.creators)
     const details = [
       this._(label, prettyTimeDiffTimestamp(task.change, lang)),
+      user ? this._('created by %s', user.full_name || user.name) : '',
       new Date(task.change * 1000).toLocaleString(this._locale),
-    ]
+    ].filter(Boolean)
     return html`<span class="age" title="${details.join(' · ')}"
       >${shortTaskAge(task, this._locale)}</span
     >`

@@ -59,6 +59,7 @@ import {
   taskAssigneeFilter,
   taskAttribute,
   taskChangedFilter,
+  taskCreatorFilter,
   taskLinkedFilter,
   taskPriorityFilter,
   taskStatusFilter,
@@ -71,6 +72,7 @@ import {
   assigneePeople,
   taskAssignee,
 } from '../taskAssignee.js'
+import {taskCreator} from '../taskCreators.js'
 import {
   HIDE_DONE_DAYS,
   collapseKey,
@@ -387,6 +389,8 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
       // the users of the tree as [{name, full_name}], and the signed-in user
       users: {type: Array},
       me: {type: Object},
+      // the creators of the tasks by handle, or null if unknown
+      creators: {type: Object},
       _selectedHandles: {type: Array},
       _statusMenuTask: {type: Object},
       _priorityMenuTask: {type: Object},
@@ -415,6 +419,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     this._hasServerFilters = false
     this.users = []
     this.me = null
+    this.creators = null
     this._selectedHandles = []
     // the task whose status icon opened the status menu
     this._statusMenuTask = null
@@ -448,14 +453,14 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   // Selected tasks that are no longer listed, e.g. after a filter change or
   // a reload, are deselected
   willUpdate(changed) {
-    // the tasks are counted once loaded, and again once the user or the
-    // linked objects are known, which some views filter by
+    // the tasks are counted once loaded, and again once the user, the
+    // creators or the linked objects are known, which some views filter by
     if (changed.has('data') && changed.get('data') !== undefined) {
       this._dataLoaded = true
     }
     if (
       this._dataLoaded &&
-      ['data', 'me', '_linked'].some(prop => changed.has(prop))
+      ['data', 'me', 'creators', '_linked'].some(prop => changed.has(prop))
     ) {
       this._viewCounter = this._newViewCounter()
     }
@@ -465,6 +470,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     const props = [
       'data',
       'me',
+      'creators',
       '_localFilters',
       '_sortKey',
       '_linked',
@@ -502,7 +508,11 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _filterTasks(rules) {
-    return filterTasks(this.data, rules, {me: this.me, linked: this._linked})
+    return filterTasks(this.data, rules, {
+      me: this.me,
+      creators: this.creators,
+      linked: this._linked,
+    })
   }
 
   // Loads what links to the objects of the linked object filter, with one
@@ -540,7 +550,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   _newViewCounter() {
     const tasks = this.data
     const serverFilters = this._serverFilters
-    const options = {me: this.me, linked: this._linked}
+    const options = {me: this.me, creators: this.creators, linked: this._linked}
     return ({filters, localFilters}) =>
       rulesEqual(filters, serverFilters)
         ? filterTasks(tasks, localFilters, options).length
@@ -548,7 +558,8 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   }
 
   // The status, priority and last change entries count the loaded tasks,
-  // the assignee entries count them by assignee
+  // the assignee and creator entries count them by assignee and creator.
+  // The creator section only shows if the backend tells the creators.
   get _filterDefinitions() {
     const _ = (s, ...args) => this._(s, ...args)
     const countOf = rules => this._filterTasks(rules).length
@@ -564,10 +575,11 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         selected,
         locale,
       }),
+      taskCreatorFilter(_, this.data, this.creators, {selected, locale}),
       tagFilter(_),
-      withCounts(taskChangedFilter(_), selected, countOf),
+      withCounts(taskChangedFilter(_), this._localFilters, countOf),
       taskLinkedFilter(_),
-    ]
+    ].filter(Boolean)
   }
 
   render() {
@@ -695,6 +707,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         .tasks="${this._tasks}"
         .hiddenDone="${this._hiddenDone}"
         .users="${this.users}"
+        .creators="${this.creators}"
         @tasks:show-hidden-done="${this._handleShowHiddenDone}"
       ></grampsjs-task-board>
     `
@@ -1149,18 +1162,20 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
     </div>`
   }
 
-  // how long ago the task was done or last changed; its tooltip has the
-  // exact time
+  // how long ago the task was done or last changed; its tooltip has who
+  // created the task and the exact time, so the rows don't wrap
   _renderAge(task, cls) {
     const label = taskAgeLabel(task)
     if (!label) {
       return ''
     }
     const lang = this.appState?.i18n?.lang || 'en'
-    const time = new Date(task.change * 1000).toLocaleString(
-      lang.replace('_', '-')
-    )
-    return html`<span class="age ${cls}" title="${time}"
+    const user = taskCreator(task, this.creators)
+    const details = [
+      user ? this._('created by %s', user.full_name || user.name) : '',
+      new Date(task.change * 1000).toLocaleString(lang.replace('_', '-')),
+    ].filter(Boolean)
+    return html`<span class="age ${cls}" title="${details.join(' · ')}"
       >${this._(label, prettyTimeDiffTimestamp(task.change, lang))}</span
     >`
   }
